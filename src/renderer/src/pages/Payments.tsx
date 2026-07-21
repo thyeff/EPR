@@ -135,7 +135,7 @@ export default function Payments() {
       title: '收款方式', key: 'payment_method', dataIndex: 'payment_method', width: 100,
       render: (v: string) => v === '电汇' ? <Tag color="blue">电汇</Tag> : <Tag color="purple">承兑</Tag>
     },
-    { title: '金额', key: 'amount', dataIndex: 'amount', width: 120, align: 'right' as const,
+    { title: '金额（元）', key: 'amount', dataIndex: 'amount', width: 120, align: 'right' as const,
       render: (v: number) => v?.toLocaleString(undefined, { minimumFractionDigits: 2 }) },
     {
       title: '状态', key: 'status', dataIndex: 'status', width: 90,

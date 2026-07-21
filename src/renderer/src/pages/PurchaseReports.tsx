@@ -161,13 +161,13 @@ export default function PurchaseReports() {
     { key: 'quantity', title: '数量(kg)', dataIndex: 'quantity', width: 90, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
     { key: 'unit_price', title: '单价(元/kg)', dataIndex: 'unit_price', width: 100, align: 'right' as const, render: (v: number) => v ? v.toLocaleString(undefined, { minimumFractionDigits: 4 }) : '-' },
     { key: 'unit_price_per_barrel', title: '单价(元/桶)', dataIndex: 'unit_price_per_barrel', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
-    { key: 'product_amount', title: '产品金额', dataIndex: 'product_amount', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'product_amount', title: '产品金额（元）', dataIndex: 'product_amount', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
     { key: 'import_tariff', title: '进口关税', dataIndex: 'import_tariff', width: 100, align: 'right' as const, render: (v: number) => fmt(v) },
     { key: 'import_consumption_tax', title: '进口消费税', dataIndex: 'import_consumption_tax', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
     { key: 'import_vat', title: '进口增值税', dataIndex: 'import_vat', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
-    { key: 'amount', title: '合同款总额', dataIndex: 'amount', width: 130, align: 'right' as const, render: (v: number) => fmt(v) },
-    { key: 'paid', title: '已付款', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => fmt(paymentTotalByContract[r.id] || 0) },
-    { key: 'unpaid', title: '未付款', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { key: 'amount', title: '合同款总额（元）', dataIndex: 'amount', width: 130, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'paid', title: '已付款（元）', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => fmt(paymentTotalByContract[r.id] || 0) },
+    { key: 'unpaid', title: '未付款（元）', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
       const v = (r.amount || 0) - (paymentTotalByContract[r.id] || 0)
       return v > 0 ? <span style={{ color: '#fa8c16' }}>{fmt(v)}</span> : '-'
     } },
@@ -186,7 +186,7 @@ export default function PurchaseReports() {
       const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
       return inv.length ? inv[inv.length - 1].invoice_number || '-' : '-'
     } },
-    { key: 'invoice_amount', title: '收票金额', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { key: 'invoice_amount', title: '收票金额（元）', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
       const amt = allInvoices.filter((i: any) => i.purchase_id === r.id).reduce((s: number, i: any) => s + (i.invoice_amount || 0), 0)
       return amt > 0 ? fmt(amt) : '-'
     } },
@@ -291,9 +291,9 @@ export default function PurchaseReports() {
     } },
     { title: '供应商', width: 160, render: (_: any, r: any) => r.supplier_name || '-' },
     { title: '品名', width: 120, render: (_: any, r: any) => r.product_name || '-' },
-    { title: '已付款(电汇)', width: 120, align: 'right' as const, render: (_: any, r: any) =>
+    { title: '已付款(电汇)（元）', width: 120, align: 'right' as const, render: (_: any, r: any) =>
       r.payment_method === '电汇' ? fmt(r.amount) : '-' },
-    { title: '已付款(承兑)', width: 120, align: 'right' as const, render: (_: any, r: any) =>
+    { title: '已付款(承兑)（元）', width: 120, align: 'right' as const, render: (_: any, r: any) =>
       r.payment_method === '承兑' ? fmt(r.amount) : '-' },
     { title: '付款时间', dataIndex: 'payment_date', width: 100, render: fmt0 },
     { title: '备注', dataIndex: 'note', width: 200, ellipsis: true, render: fmt0 }
@@ -354,7 +354,7 @@ export default function PurchaseReports() {
       if (!receivedContractIds.has(r.id) && !invoicedContractIds.has(r.id)) return fmt(r.amount)
       return '-'
     } },
-    { title: '未收货已付款', width: 120, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { title: '未收货已付款（元）', width: 120, align: 'right' as const, render: (_: any, r: Purchase) => {
       if (!receivedContractIds.has(r.id)) return fmt(paymentTotalByContract[r.id] || 0)
       return '-'
     } },
@@ -766,7 +766,7 @@ export default function PurchaseReports() {
               const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
               return inv.length ? inv[inv.length - 1].invoice_number || '-' : '-'
             } },
-            { title: '收票金额', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
+            { title: '收票金额（元）', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
               const amt = allInvoices.filter((i: any) => i.purchase_id === r.id).reduce((s: number, i: any) => s + (i.invoice_amount || 0), 0)
               return fmt(amt)
             } },
@@ -810,7 +810,7 @@ export default function PurchaseReports() {
               { title: '产品名称', dataIndex: 'product_name', width: 180 },
               { title: '桶数', dataIndex: 'barrels', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
               { title: '数量(kg)', dataIndex: 'quantity', width: 120, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
-              { title: '收票金额', dataIndex: 'invoice_amount', width: 140, align: 'right' as const, render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
+              { title: '收票金额（元）', dataIndex: 'invoice_amount', width: 140, align: 'right' as const, render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
             ]}
             dataSource={productStatsData} rowKey="key" size="small" loading={loading}
             pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
@@ -852,7 +852,7 @@ export default function PurchaseReports() {
               { title: '产品项目', dataIndex: 'product_name', width: 180 },
               { title: '桶数', dataIndex: 'barrels', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
               { title: '数量(kg)', dataIndex: 'quantity', width: 120, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
-              { title: '收票金额', dataIndex: 'invoice_amount', width: 140, align: 'right' as const, render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
+              { title: '收票金额（元）', dataIndex: 'invoice_amount', width: 140, align: 'right' as const, render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
             ]}
             dataSource={supplierStatsData} rowKey="key" size="small" loading={loading}
             pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}

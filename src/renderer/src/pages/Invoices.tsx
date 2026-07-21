@@ -201,7 +201,7 @@ export default function Invoices() {
       render: (v: number) => v || '-' },
     { title: '开票数量(公斤)', dataIndex: 'invoice_quantity', key: 'invoice_quantity', width: 120, align: 'right' as const,
       render: (v: number) => v?.toFixed(2) },
-    { title: '开票金额', dataIndex: 'invoice_amount', key: 'invoice_amount', width: 120, align: 'right' as const,
+    { title: '开票金额（元）', dataIndex: 'invoice_amount', key: 'invoice_amount', width: 120, align: 'right' as const,
       render: (v: number) => v ? <span style={{ color: '#1677ff' }}>{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : '-' },
     { title: '发票号', dataIndex: 'invoice_number', key: 'invoice_number', width: 180,
       render: (v: string) => v || '-' },

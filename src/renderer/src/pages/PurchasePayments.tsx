@@ -150,7 +150,7 @@ export default function PurchasePayments() {
     { title: '数量(公斤)', dataIndex: 'quantity', key: 'quantity', width: 110, align: 'right' as const,
       render: (v: number) => (v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 }) },
     { title: '付款日期', dataIndex: 'payment_date', key: 'payment_date', width: 110 },
-    { title: '付款金额', dataIndex: 'amount', key: 'amount', width: 120, align: 'right' as const,
+    { title: '付款金额（元）', dataIndex: 'amount', key: 'amount', width: 120, align: 'right' as const,
       render: (v: number) => v?.toLocaleString(undefined, { minimumFractionDigits: 2 }) },
     { title: '付款方式', dataIndex: 'payment_method', key: 'payment_method', width: 100,
       render: (v: string) => v === '电汇' ? <Tag color="blue">电汇</Tag> : <Tag color="purple">承兑</Tag> },

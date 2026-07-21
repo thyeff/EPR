@@ -62,7 +62,7 @@ export default function Dashboard() {
     { title: '产品', dataIndex: 'product_name', width: 120, ellipsis: true },
     { title: '数量(kg)', dataIndex: 'quantity', width: 100, align: 'right' as const,
       render: (v: number) => v?.toFixed(2) },
-    { title: '合同款', dataIndex: 'contract_amount', width: 130, align: 'right' as const,
+    { title: '合同款（元）', dataIndex: 'contract_amount', width: 130, align: 'right' as const,
       render: (v: number) => <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>¥{v?.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> },
     {
       title: '状态', width: 100,
@@ -85,7 +85,7 @@ export default function Dashboard() {
         return <span style={{ fontWeight: days > 0 ? 600 : 400 }}>{v}{days > 0 ? ` (逾期${days}天)` : ''}</span>
       }
     },
-    { title: '合同款', dataIndex: 'contract_amount', width: 130, align: 'right' as const,
+    { title: '合同款（元）', dataIndex: 'contract_amount', width: 130, align: 'right' as const,
       render: (v: number) => <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>¥{v?.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> },
     { title: '已收', dataIndex: 'paid_amount', width: 120, align: 'right' as const,
       render: (v: number) => <span style={{ color: '#2C2C2E', fontVariantNumeric: 'tabular-nums' }}>¥{(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> },

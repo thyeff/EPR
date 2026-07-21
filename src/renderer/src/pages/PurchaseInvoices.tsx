@@ -173,7 +173,7 @@ export default function PurchaseInvoices() {
     { title: '开票桶数', key: 'invoice_barrels', dataIndex: 'invoice_barrels', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
     { title: '每桶净重(公斤/桶)', key: 'invoice_net_weight_per_barrel', dataIndex: 'invoice_net_weight_per_barrel', width: 140, align: 'right' as const, render: (v: number) => v || '-' },
     { title: '开票数量(公斤)', key: 'invoice_quantity', dataIndex: 'invoice_quantity', width: 120, align: 'right' as const, render: (v: number) => v?.toLocaleString(undefined, { minimumFractionDigits: 2 }) },
-    { title: '开票金额', key: 'invoice_amount', dataIndex: 'invoice_amount', width: 120, align: 'right' as const, render: (v: number) => v ? <span style={{ color: '#1677ff' }}>{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : '-' },
+    { title: '开票金额（元）', key: 'invoice_amount', dataIndex: 'invoice_amount', width: 120, align: 'right' as const, render: (v: number) => v ? <span style={{ color: '#1677ff' }}>{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : '-' },
     { title: '应付款到期日', key: 'payment_due_date', dataIndex: 'payment_due_date', width: 110, render: (v: string) => v || '-' },
     { title: '经办人', key: 'receiver', dataIndex: 'receiver', width: 90, render: (v: string) => v || '-' },
     { title: '备注', key: 'note', dataIndex: 'note', ellipsis: true, render: (v: string) => v || '-' },

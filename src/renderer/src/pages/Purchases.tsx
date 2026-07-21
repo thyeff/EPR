@@ -481,7 +481,7 @@ export default function Purchases() {
       render: (v: string) => v === 'barrel' ? '桶' : '公斤' },
     { title: '单价', dataIndex: 'unit_price', key: 'unit_price', width: 100, align: 'right' as const,
       render: (v: number) => v?.toFixed(2) },
-    { title: '金额', dataIndex: 'amount', key: 'amount', width: 120, align: 'right' as const,
+    { title: '金额（元）', dataIndex: 'amount', key: 'amount', width: 120, align: 'right' as const,
       render: (v: number) => v?.toLocaleString(undefined, { minimumFractionDigits: 2 }) },
     { title: '预计到货', dataIndex: 'expected_arrival_date', key: 'expected_arrival_date', width: 100 },
     {
@@ -563,7 +563,7 @@ export default function Purchases() {
       render: (v: number) => (v || 0).toFixed(2) },
     { title: '单位成本(元/公斤)', dataIndex: 'unit_cost', width: 140, render: (v: number) => (v || 0).toFixed(2) },
     {
-      title: '库存金额', dataIndex: 'current_amount', width: 150,
+      title: '库存金额（元）', dataIndex: 'current_amount', width: 150,
       render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     },
     { title: '更新时间', dataIndex: 'update_time', width: 160 },
@@ -591,7 +591,7 @@ export default function Purchases() {
     // 库存统一按公斤存储，流水显示的就是公斤
     { title: '数量(公斤)', dataIndex: 'quantity', width: 100, render: (v: number) => (v || 0).toFixed(2) },
     { title: '单价', dataIndex: 'unit_price', width: 100, render: (v: number) => (v || 0).toFixed(2) },
-    { title: '金额', dataIndex: 'amount', width: 120, render: (v: number) => `¥${(v || 0).toLocaleString()}` },
+    { title: '金额（元）', dataIndex: 'amount', width: 120, render: (v: number) => `¥${(v || 0).toLocaleString()}` },
     { title: '关联类型', dataIndex: 'ref_type', width: 100, render: (v: string) => refTypeMap[v] || v || '-' },
     { title: '关联单号', dataIndex: 'ref_no', width: 120 },
     { title: '经办人', dataIndex: 'operator', width: 100 },
@@ -717,7 +717,7 @@ export default function Purchases() {
               render: (v: number) => v || '-' },
             { title: '数量(公斤)', dataIndex: 'quantity', width: 140, align: 'right' as const,
               render: (v: number) => v?.toFixed(2) },
-            { title: '金额(含税)', dataIndex: 'amount', width: 150, align: 'right' as const,
+            { title: '金额(含税)（元）', dataIndex: 'amount', width: 150, align: 'right' as const,
               render: (v: number) => <span style={{ color: '#1677ff', fontWeight: 600 }}>¥{(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> }
           ]}
           pagination={false}
@@ -961,7 +961,7 @@ export default function Purchases() {
                       <Table size="small" dataSource={payments} rowKey="id" pagination={false}
                         columns={[
                           { title: '日期', dataIndex: 'payment_date', width: 110 },
-                          { title: '金额', dataIndex: 'amount', width: 120, align: 'right' as const,
+                          { title: '金额（元）', dataIndex: 'amount', width: 120, align: 'right' as const,
                             render: (v: number) => v?.toLocaleString(undefined, { minimumFractionDigits: 2 }) },
                           { title: '方式', dataIndex: 'payment_method', width: 80 },
                           { title: '期次说明', dataIndex: 'installment_desc', ellipsis: true },
@@ -988,7 +988,7 @@ export default function Purchases() {
                         columns={[
                           { title: '日期', dataIndex: 'return_date', width: 110 },
                           { title: '数量', dataIndex: 'quantity', width: 90, align: 'right' as const },
-                          { title: '金额', dataIndex: 'amount', width: 120, align: 'right' as const,
+                          { title: '金额（元）', dataIndex: 'amount', width: 120, align: 'right' as const,
                             render: (v: number) => v?.toLocaleString(undefined, { minimumFractionDigits: 2 }) },
                           { title: '原因', dataIndex: 'reason', ellipsis: true },
                           { title: '备注', dataIndex: 'note', ellipsis: true },
