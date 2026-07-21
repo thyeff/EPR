@@ -1,0 +1,14 @@
+node_modules/
+out/
+release/
+dist/
+dist_epr/
+build_output/
+build_output2/
+*.log
+.DS_Store
+
+# 安装包与误命名文件
+*.exe
+*.exe.blockmap
+2.0.0)

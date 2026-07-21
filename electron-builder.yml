@@ -1,0 +1,44 @@
+appId: com.mini-erp.app
+productName: 化工贸易应收管理系统
+directories:
+  buildResources: build
+  output: e:/D01/1/EPR_build_output
+npmRebuild: false
+afterPack: build/afterPack.js
+asar: true
+asarUnpack:
+  - "**/*.node"
+  - "node_modules/better-sqlite3/**"
+  - "out/main/**"
+  - "out/preload/**"
+files:
+  - out/**/*
+  - package.json
+  - build/icon.ico
+  - '!**/*.{ts,map}'
+  - '!node_modules/*/{CHANGELOG.md,README.md,readme.md,readme}'
+  - '!node_modules/*/{test,__tests__,tests}/**'
+  - '!node_modules/.cache'
+extraResources:
+  - from: node_modules/better-sqlite3/build/Release/better_sqlite3.node
+    to: better_sqlite3.node
+    filter: ['**/*']
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 化工贸易应收管理系统
+portable:
+  artifactName: ${productName}-${version}-便携版.${ext}

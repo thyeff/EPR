@@ -1,0 +1,38 @@
+{
+  "name": "mini-erp",
+  "version": "2.0.0",
+  "description": "化工贸易应收管理系统",
+  "main": "./out/main/index.js",
+  "author": "MiniERP",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "rebuild": "electron-rebuild -f -w better-sqlite3",
+    "build:win": "electron-vite build && electron-builder --win",
+    "build:win:portable": "electron-vite build && electron-builder --win portable",
+    "build:win:nsis": "electron-vite build && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0",
+    "exceljs": "^4.4.0"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^3.6.0",
+    "@types/better-sqlite3": "^7.6.8",
+    "@types/node": "^18.18.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.2.0",
+    "antd": "^5.21.0",
+    "dayjs": "^1.11.0",
+    "electron": "^31.7.0",
+    "electron-builder": "^24.13.0",
+    "electron-vite": "^2.3.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.0",
+    "typescript": "^5.5.0",
+    "vite": "^5.4.0"
+  }
+}

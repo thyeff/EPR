@@ -1,0 +1,1047 @@
+import { useState, useEffect, useMemo } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import {
+  Tabs, Table, Card, Row, Col, Statistic, Space, Input, Select, DatePicker,
+  Button, Tag, message, Checkbox, Popover
+} from 'antd'
+import {
+  SearchOutlined, ReloadOutlined, PrinterOutlined, ExportOutlined,
+  FileTextOutlined, DollarOutlined, CarOutlined, AuditOutlined, ContainerOutlined, SettingOutlined,
+  BarChartOutlined, TeamOutlined
+} from '@ant-design/icons'
+import { useCompany } from '../App'
+import { useRowSelection, BatchDeleteBar } from '../components/RowSelection'
+import { Contract, Customer, DeliveryRecord } from '@shared/types'
+import dayjs from 'dayjs'
+
+const { RangePicker } = DatePicker
+
+// 合同状态计算
+function getContractStatus(r: Contract, hasDelivery: boolean, hasPayment: boolean): { text: string; color: string } {
+  if (r.is_completed) return { text: '已完成', color: 'green' }
+  if (r.is_overdue) return { text: '逾期', color: 'red' }
+  if (!hasDelivery) return { text: '未发货', color: 'orange' }
+  if (!r.invoice_date) return { text: '未开票', color: 'blue' }
+  if (!hasPayment) return { text: '待收款', color: 'gold' }
+  return { text: '进行中', color: 'default' }
+}
+
+const fmt = (v: number | undefined | null, digits = 2) =>
+  v ? Number(v).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '-'
+
+const fmt0 = (v: string | null | undefined) => v || '-'
+
+export default function Reports() {
+  const { currentCompany } = useCompany()
+  const [searchParams] = useSearchParams()
+  const initialTab = searchParams.get('tab') || 'summary'
+  const [contracts, setContracts] = useState<Contract[]>([])
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [allPayments, setAllPayments] = useState<any[]>([])
+  const [allDeliveries, setAllDeliveries] = useState<DeliveryRecord[]>([])
+  const [allSalesInvoices, setAllSalesInvoices] = useState<any[]>([])
+  const [loading, setLoading] = useState(false)
+  const [activeTab, setActiveTab] = useState(initialTab)
+
+  const [keyword, setKeyword] = useState('')
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
+  const [customerId, setCustomerId] = useState<number | undefined>(undefined)
+
+  const load = () => {
+    if (!currentCompany) return
+    setLoading(true)
+    Promise.all([
+      window.api.getContracts({ company_id: currentCompany.id }),
+      window.api.getCustomers(currentCompany.id),
+      window.api.getAllPaymentRecords({ company_id: currentCompany.id }),
+      window.api.getAllDeliveryRecords({ company_id: currentCompany.id }),
+      window.api.getAllSalesInvoiceRecords({ company_id: currentCompany.id })
+    ]).then(([c, cu, p, d, inv]) => {
+      setContracts(c)
+      setCustomers(cu)
+      setAllPayments(p)
+      setAllDeliveries(d)
+      setAllSalesInvoices(inv)
+      setLoading(false)
+    })
+  }
+
+  useEffect(() => { load() }, [currentCompany])
+
+  const { selectedRowKeys, toggleRow, clearSelection, isSelected } = useRowSelection()
+
+  const handleBatchDeleteContracts = async () => {
+    let success = 0, failed = 0
+    for (const key of selectedRowKeys) {
+      const res = await window.api.deleteContract(Number(key))
+      if (res.success) success++
+      else failed++
+    }
+    message.success(`批量删除完成：成功 ${success} 条${failed > 0 ? `，失败 ${failed} 条` : ''}`)
+    clearSelection()
+    load()
+  }
+
+  const handleBatchDeletePayments = async () => {
+    for (const key of selectedRowKeys) {
+      await window.api.deletePaymentRecord(Number(key))
+    }
+    clearSelection()
+    load()
+  }
+
+  // URL参数变化时切换Tab
+  useEffect(() => {
+    const tab = searchParams.get('tab')
+    if (tab && tab !== activeTab) {
+      setActiveTab(tab)
+    }
+  }, [searchParams])
+
+  // 通用筛选
+  const baseFiltered = useMemo(() => {
+    return contracts.filter(c => {
+      if (customerId && c.customer_id !== customerId) return false
+      if (dateRange) {
+        const cd = c.contract_date || ''
+        if (cd && (cd < dateRange[0].format('YYYY-MM-DD') || cd > dateRange[1].format('YYYY-MM-DD'))) return false
+      }
+      if (keyword) {
+        const k = keyword.toLowerCase()
+        return (c.contract_no || '').toLowerCase().includes(k) ||
+          (c.customer_name || '').toLowerCase().includes(k) ||
+          (c.product_name || '').toLowerCase().includes(k) ||
+          (c.invoice_number || '').toLowerCase().includes(k)
+      }
+      return true
+    })
+  }, [contracts, keyword, dateRange, customerId])
+
+  const deliveredContractIds = useMemo(() => new Set(allDeliveries.map(d => d.contract_id)), [allDeliveries])
+  const paidContractIds = useMemo(() => new Set(allPayments.map(p => p.contract_id)), [allPayments])
+  const invoicedContractIds = useMemo(() => new Set(allSalesInvoices.map(i => i.contract_id)), [allSalesInvoices])
+
+  const deliveryTotalByContract = useMemo(() => {
+    const map: Record<number, number> = {}
+    allDeliveries.forEach(d => { map[d.contract_id] = (map[d.contract_id] || 0) + (d.quantity || 0) })
+    return map
+  }, [allDeliveries])
+
+  const paymentTotalByContract = useMemo(() => {
+    const map: Record<number, number> = {}
+    allPayments.forEach(p => {
+      if (p.status === 'received') map[p.contract_id] = (map[p.contract_id] || 0) + (p.amount || 0)
+    })
+    return map
+  }, [allPayments])
+
+  // 销售发票按合同累计
+  const invoiceTotalByContract = useMemo(() => {
+    const map: Record<number, { amount: number; barrels: number; quantity: number }> = {}
+    allSalesInvoices.forEach(inv => {
+      if (!map[inv.contract_id]) map[inv.contract_id] = { amount: 0, barrels: 0, quantity: 0 }
+      map[inv.contract_id].amount += inv.invoice_amount || 0
+      map[inv.contract_id].barrels += inv.invoice_barrels || 0
+      map[inv.contract_id].quantity += inv.invoice_quantity || 0
+    })
+    return map
+  }, [allSalesInvoices])
+
+  // 计算合同的四类金额拆分（按已发货数量比例）
+  const getReceivableBreakdown = useCallback((r: Contract) => {
+    const deliveredQty = deliveryTotalByContract[r.id] || 0
+    const contractQty = r.quantity || 0
+    const contractAmt = r.contract_amount || 0
+    const unitPrice = contractQty > 0 ? contractAmt / contractQty : 0
+    const deliveredAmount = deliveredQty * unitPrice
+    const undeliveredAmount = contractAmt - deliveredAmount
+    const invoicedAmt = invoiceTotalByContract[r.id]?.amount || 0
+    const paid = paymentTotalByContract[r.id] || 0
+
+    const deliveredInvoiced = Math.min(deliveredAmount, invoicedAmt)
+    const deliveredUninvoiced = Math.max(0, deliveredAmount - invoicedAmt)
+    const undeliveredInvoiced = Math.max(0, invoicedAmt - deliveredAmount)
+    const undeliveredUninvoiced = Math.max(0, undeliveredAmount - undeliveredInvoiced)
+    const undeliveredPaid = Math.max(0, paid - deliveredAmount)
+
+    return { deliveredInvoiced, deliveredUninvoiced, undeliveredInvoiced, undeliveredUninvoiced, undeliveredPaid }
+  }, [deliveryTotalByContract, invoiceTotalByContract, paymentTotalByContract])
+
+  // 合同编号映射（给收款统计用）
+  const contractMap = useMemo(() => {
+    const m: Record<number, Contract> = {}
+    contracts.forEach(c => { m[c.id] = c })
+    return m
+  }, [contracts])
+
+  // ========== Tab 1: 合同总表 ==========
+  const summaryData = baseFiltered
+  const summaryStats = {
+    total: summaryData.length,
+    amount: summaryData.reduce((s, c) => s + (c.contract_amount || 0), 0),
+    paid: summaryData.reduce((s, c) => s + (paymentTotalByContract[c.id] || 0), 0),
+    delivered: summaryData.filter(c => deliveredContractIds.has(c.id)).length
+  }
+
+  const summaryColumns = [
+    { key: 'idx', title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
+    { key: 'contract_no', title: '合同编号', dataIndex: 'contract_no', width: 120 },
+    { key: 'contract_date', title: '签订日期', dataIndex: 'contract_date', width: 100 },
+    { key: 'customer_name', title: '单位名称', dataIndex: 'customer_name', width: 160 },
+    { key: 'product_name', title: '品名', dataIndex: 'product_name', width: 120 },
+    { key: 'barrels', title: '桶数', dataIndex: 'barrels', width: 70, align: 'right' as const },
+    { key: 'net_weight_per_barrel', title: '净重/桶', dataIndex: 'net_weight_per_barrel', width: 90, align: 'right' as const },
+    { key: 'quantity', title: '数量(kg)', dataIndex: 'quantity', width: 90, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
+    { key: 'unit_price_per_barrel', title: '桶单价', dataIndex: 'unit_price_per_barrel', width: 90, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'unit_price_per_kg', title: '公斤单价', dataIndex: 'unit_price_per_kg', width: 100, align: 'right' as const, render: (v: number) => v ? v.toLocaleString(undefined, { minimumFractionDigits: 4 }) : '-' },
+    { key: 'product_amount', title: '产品金额', dataIndex: 'product_amount', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'freight', title: '运费', dataIndex: 'freight', width: 80, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'packaging_fee', title: '包装费', dataIndex: 'packaging_fee', width: 80, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'discount', title: '折扣', dataIndex: 'discount', width: 80, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'other_fee', title: '其他费', dataIndex: 'other_fee', width: 80, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'contract_amount', title: '合同款', dataIndex: 'contract_amount', width: 120, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'paid', title: '已收款', width: 110, align: 'right' as const, render: (_: any, r: Contract) => fmt(paymentTotalByContract[r.id] || 0) },
+    { key: 'unpaid', title: '未收款', width: 110, align: 'right' as const, render: (_: any, r: Contract) => {
+      const v = (r.contract_amount || 0) - (paymentTotalByContract[r.id] || 0)
+      return v > 0 ? <span style={{ color: '#fa8c16' }}>{fmt(v)}</span> : '-'
+    } },
+    { key: 'delivered_qty', title: '已送(kg)', width: 100, align: 'right' as const, render: (_: any, r: Contract) => fmt(deliveryTotalByContract[r.id] || 0) },
+    { key: 'undelivered_qty', title: '未送(kg)', width: 100, align: 'right' as const, render: (_: any, r: Contract) => {
+      const v = (r.quantity || 0) - (deliveryTotalByContract[r.id] || 0)
+      return v > 0 ? fmt(v) : '-'
+    } },
+    { key: 'requested_delivery_date', title: '要求发货', dataIndex: 'requested_delivery_date', width: 100, render: fmt0 },
+    { key: 'actual_delivery_date', title: '实际发货', dataIndex: 'actual_delivery_date', width: 100, render: fmt0 },
+    { key: 'arrival_date', title: '到货日期', dataIndex: 'arrival_date', width: 100, render: fmt0 },
+    { key: 'invoice_date', title: '开票日期', dataIndex: 'invoice_date', width: 100, render: fmt0 },
+    { key: 'invoice_number', title: '数电票号', dataIndex: 'invoice_number', width: 160, render: fmt0 },
+    { key: 'invoice_amount', title: '开票金额', dataIndex: 'invoice_amount', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'payment_due_date', title: '应收款日期', dataIndex: 'payment_due_date', width: 100, render: fmt0 },
+    { key: 'payment_received_date', title: '到款日期', dataIndex: 'payment_received_date', width: 100, render: fmt0 },
+    { key: 'agreed_acceptance_amount', title: '约定承兑', dataIndex: 'agreed_acceptance_amount', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
+    { key: 'discount_after', title: '折现后待收', width: 110, align: 'right' as const, render: (_: any, r: Contract) => {
+      const v = r.agreed_acceptance_amount || 0
+      const rate = r.discount_rate ?? 0.01
+      return v > 0 ? <span style={{ color: '#fa8c16' }}>{(v * (1 - rate)).toFixed(2)}</span> : '-'
+    } },
+    { key: 'status', title: '状态', width: 90, render: (_: any, r: Contract) => {
+      const s = getContractStatus(r, deliveredContractIds.has(r.id), paidContractIds.has(r.id))
+      return <Tag color={s.color}>{s.text}</Tag>
+    } },
+    { key: 'notes', title: '备注', dataIndex: 'notes', width: 150, ellipsis: true, render: fmt0 }
+  ]
+
+  // 合同总表列显示/隐藏控制
+  const [summaryHiddenCols, setSummaryHiddenCols] = useState<Set<string>>(new Set(['unit_price_per_barrel', 'unit_price_per_kg', 'product_amount', 'freight', 'packaging_fee', 'discount', 'other_fee', 'agreed_acceptance_amount', 'discount_after']))
+  const summaryColGroups: { group: string; items: { key: string; label: string }[] }[] = [
+    { group: '基础信息', items: [
+      { key: 'contract_no', label: '合同编号' }, { key: 'contract_date', label: '签订日期' },
+      { key: 'customer_name', label: '单位名称' }, { key: 'product_name', label: '品名' },
+    ]},
+    { group: '规格与单价', items: [
+      { key: 'barrels', label: '桶数' }, { key: 'net_weight_per_barrel', label: '净重/桶' },
+      { key: 'quantity', label: '数量(kg)' }, { key: 'unit_price_per_barrel', label: '桶单价' },
+      { key: 'unit_price_per_kg', label: '公斤单价' }, { key: 'product_amount', label: '产品金额' },
+    ]},
+    { group: '费用明细', items: [
+      { key: 'freight', label: '运费' }, { key: 'packaging_fee', label: '包装费' },
+      { key: 'discount', label: '折扣' }, { key: 'other_fee', label: '其他费' },
+      { key: 'contract_amount', label: '合同款' },
+    ]},
+    { group: '收发统计', items: [
+      { key: 'paid', label: '已收款' }, { key: 'unpaid', label: '未收款' },
+      { key: 'delivered_qty', label: '已送(kg)' }, { key: 'undelivered_qty', label: '未送(kg)' },
+    ]},
+    { group: '发货信息', items: [
+      { key: 'requested_delivery_date', label: '要求发货' }, { key: 'actual_delivery_date', label: '实际发货' },
+      { key: 'arrival_date', label: '到货日期' },
+    ]},
+    { group: '开票信息', items: [
+      { key: 'invoice_date', label: '开票日期' }, { key: 'invoice_number', label: '数电票号' },
+      { key: 'invoice_amount', label: '开票金额' }, { key: 'payment_due_date', label: '应收款日期' },
+    ]},
+    { group: '收款信息', items: [
+      { key: 'payment_received_date', label: '到款日期' }, { key: 'agreed_acceptance_amount', label: '约定承兑' },
+      { key: 'discount_after', label: '折现后待收' },
+    ]},
+    { group: '其他', items: [{ key: 'notes', label: '备注' }] }
+  ]
+  const visibleSummaryColumns = summaryColumns.filter(c => !summaryHiddenCols.has(c.key as string))
+  const summaryColWidth = visibleSummaryColumns.reduce((s, c) => s + (c.width || 100), 0) + 90
+  const summaryColSelector = (
+    <div style={{ width: 320, maxHeight: 400, overflowY: 'auto' }}>
+      <div style={{ marginBottom: 8, paddingBottom: 8, borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between' }}>
+        <Space size="small">
+          <a onClick={() => setSummaryHiddenCols(new Set())}>全选</a>
+          <a onClick={() => setSummaryHiddenCols(new Set(summaryColGroups.flatMap(g => g.items.map(i => i.key))))}>全不选</a>
+        </Space>
+        <a onClick={() => setSummaryHiddenCols(new Set(['unit_price_per_barrel', 'unit_price_per_kg', 'product_amount', 'freight', 'packaging_fee', 'discount', 'other_fee', 'agreed_acceptance_amount', 'discount_after']))}>默认</a>
+      </div>
+      {summaryColGroups.map(g => (
+        <div key={g.group} style={{ marginBottom: 8 }}>
+          <div style={{ fontWeight: 600, fontSize: 12, color: '#999', marginBottom: 4 }}>{g.group}</div>
+          <Row>
+            {g.items.map(item => (
+              <Col span={12} key={item.key}>
+                <Checkbox checked={!summaryHiddenCols.has(item.key)}
+                  onChange={() => setSummaryHiddenCols(prev => {
+                    const next = new Set(prev)
+                    if (next.has(item.key)) next.delete(item.key)
+                    else next.add(item.key)
+                    return next
+                  })}>{item.label}</Checkbox>
+              </Col>
+            ))}
+          </Row>
+        </div>
+      ))}
+    </div>
+  )
+
+  // ========== Tab 2: 收款统计 ==========
+  const paymentStatData = useMemo(() => {
+    let list = allPayments.filter(p => p.status === 'received').map(p => {
+      const c = contractMap[p.contract_id]
+      return { ...p, contract: c }
+    })
+    if (dateRange) {
+      list = list.filter(p => {
+        const d = p.payment_date || ''
+        return d >= dateRange[0].format('YYYY-MM-DD') && d <= dateRange[1].format('YYYY-MM-DD')
+      })
+    }
+    if (keyword) {
+      const k = keyword.toLowerCase()
+      list = list.filter(p =>
+        (p.contract_no || '').toLowerCase().includes(k) ||
+        (p.contract?.customer_name || '').toLowerCase().includes(k) ||
+        (p.contract?.product_name || '').toLowerCase().includes(k)
+      )
+    }
+    if (customerId) {
+      list = list.filter(p => p.contract?.customer_id === customerId)
+    }
+    return list
+  }, [allPayments, keyword, dateRange, customerId, contractMap])
+
+  const paymentStatColumns = [
+    { title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
+    { title: '签订日期', width: 100, render: (_: any, r: any) => fmt0(r.contract?.contract_date) },
+    { title: '单位名称', width: 160, render: (_: any, r: any) => fmt0(r.contract?.customer_name) },
+    { title: '品名', width: 120, render: (_: any, r: any) => fmt0(r.contract?.product_name) },
+    { title: '桶数', width: 70, align: 'right' as const, render: (_: any, r: any) => r.contract?.barrels ?? '-' },
+    { title: '净重/桶', width: 90, align: 'right' as const, render: (_: any, r: any) => r.contract?.net_weight_per_barrel ?? '-' },
+    { title: '数量(kg)', width: 90, align: 'right' as const, render: (_: any, r: any) => r.contract?.quantity?.toFixed(2) ?? '-' },
+    { title: '已收款(电汇)', width: 120, align: 'right' as const, render: (_: any, r: any) =>
+      r.payment_method === '电汇' ? fmt(r.amount) : '-' },
+    { title: '已收款(承兑)', width: 120, align: 'right' as const, render: (_: any, r: any) =>
+      r.payment_method === '承兑' ? fmt(r.amount) : '-' },
+    { title: '收款时间', dataIndex: 'payment_date', width: 100, render: fmt0 },
+    { title: '备注', dataIndex: 'note', width: 200, ellipsis: true, render: fmt0 }
+  ]
+
+  // ========== Tab 3: 未送未开票（按合同数量-已送数量 计算未送部分金额）==========
+  const undeliveredUninvoicedData = useMemo(() => {
+    return baseFiltered.filter(c => {
+      const deliveredQty = deliveryTotalByContract[c.id] || 0
+      const contractQty = c.quantity || 0
+      const undeliveredQty = Math.max(0, contractQty - deliveredQty)
+      if (undeliveredQty <= 0.001) return false
+      const invoicedAmt = invoiceTotalByContract[c.id]?.amount || 0
+      const contractAmt = c.contract_amount || 0
+      if (invoicedAmt >= contractAmt - 0.01) return false
+      return true
+    }).map(c => {
+      const deliveredQty = deliveryTotalByContract[c.id] || 0
+      const contractQty = c.quantity || 0
+      const undeliveredQty = Math.max(0, contractQty - deliveredQty)
+      const contractAmt = c.contract_amount || 0
+      const unitPrice = contractQty > 0 ? contractAmt / contractQty : 0
+      const undeliveredAmount = undeliveredQty * unitPrice
+      return { ...c, undelivered_qty: undeliveredQty, undelivered_amount: undeliveredAmount }
+    })
+  }, [baseFiltered, deliveryTotalByContract, invoiceTotalByContract])
+
+  // ========== Tab 4: 已送未开票（已送货但未开票部分的金额）==========
+  const deliveredUninvoicedData = useMemo(() => {
+    return baseFiltered.filter(c => {
+      const deliveredQty = deliveryTotalByContract[c.id] || 0
+      if (deliveredQty <= 0.001) return false
+      const invoicedAmt = invoiceTotalByContract[c.id]?.amount || 0
+      const contractAmt = c.contract_amount || 0
+      const contractQty = c.quantity || 0
+      const unitPrice = contractQty > 0 ? contractAmt / contractQty : 0
+      const deliveredAmount = deliveredQty * unitPrice
+      const uninvoicedAmount = Math.max(0, deliveredAmount - invoicedAmt)
+      return uninvoicedAmount > 0.01
+    }).map(c => {
+      const deliveredQty = deliveryTotalByContract[c.id] || 0
+      const contractAmt = c.contract_amount || 0
+      const contractQty = c.quantity || 0
+      const unitPrice = contractQty > 0 ? contractAmt / contractQty : 0
+      const deliveredAmount = deliveredQty * unitPrice
+      const invoicedAmt = invoiceTotalByContract[c.id]?.amount || 0
+      const uninvoicedAmount = Math.max(0, deliveredAmount - invoicedAmt)
+      return { ...c, delivered_amount: deliveredAmount, uninvoiced_amount: uninvoicedAmount }
+    })
+  }, [baseFiltered, deliveryTotalByContract, invoiceTotalByContract])
+
+  // ========== Tab 5: 本月已开票（逐张发票显示，基于sales_invoice_records）==========
+  const thisMonthInvoicedData = useMemo(() => {
+    const now = dayjs()
+    return allSalesInvoices.filter(inv => {
+      if (!inv.invoice_date) return false
+      if (!dayjs(inv.invoice_date).isSame(now, 'month')) return false
+      const c = contractMap[inv.contract_id]
+      if (!c) return false
+      if (keyword) {
+        const k = keyword.toLowerCase()
+        if (!((c.contract_no || '').toLowerCase().includes(k) ||
+          (c.customer_name || '').toLowerCase().includes(k) ||
+          (c.product_name || '').toLowerCase().includes(k) ||
+          (inv.invoice_number || '').toLowerCase().includes(k))) return false
+      }
+      if (dateRange) {
+        const d = inv.invoice_date
+        if (d < dateRange[0].format('YYYY-MM-DD') || d > dateRange[1].format('YYYY-MM-DD')) return false
+      }
+      if (customerId && c.customer_id !== customerId) return false
+      return true
+    }).map(inv => {
+      const c = contractMap[inv.contract_id]
+      return {
+        ...inv,
+        id: inv.id,
+        contract_id: inv.contract_id,
+        contract_no: c?.contract_no || '',
+        customer_name: c?.customer_name || '',
+        product_name: c?.product_name || '',
+        contract_date: c?.contract_date || '',
+        barrels: inv.invoice_barrels || 0,
+        net_weight_per_barrel: inv.invoice_net_weight_per_barrel || 0,
+        quantity: inv.invoice_quantity || 0,
+        contract_amount: c?.contract_amount || 0,
+        notes: inv.note || ''
+      }
+    })
+  }, [allSalesInvoices, contractMap, keyword, dateRange, customerId])
+
+  // 通用基础列（不含合同编号，按用户Excel习惯）
+  const baseCols = [
+    { title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
+    { title: '签订日期', dataIndex: 'contract_date', width: 100 },
+    { title: '单位名称', dataIndex: 'customer_name', width: 160 },
+    { title: '品名', dataIndex: 'product_name', width: 120 },
+    { title: '桶数', dataIndex: 'barrels', width: 70, align: 'right' as const },
+    { title: '净重/桶', dataIndex: 'net_weight_per_barrel', width: 90, align: 'right' as const },
+    { title: '数量(kg)', dataIndex: 'quantity', width: 90, align: 'right' as const, render: (v: number) => v?.toFixed(2) }
+  ]
+
+  // ========== Tab 7: 应收账款明细 ==========
+  const receivableData = useMemo(() => {
+    return baseFiltered.filter(c => {
+      const paid = paymentTotalByContract[c.id] || 0
+      return (c.contract_amount || 0) - paid > 0.01
+    })
+  }, [baseFiltered, paymentTotalByContract])
+
+  // ========== Tab 8: 按产品统计（基于开票记录逐张聚合）==========
+  const productStatsData = useMemo(() => {
+    const filteredInvoices = allSalesInvoices.filter(inv => {
+      const c = contractMap[inv.contract_id]
+      if (!c) return false
+      if (keyword) {
+        const k = keyword.toLowerCase()
+        if (!((c.product_name || '').toLowerCase().includes(k) ||
+          (inv.invoice_number || '').toLowerCase().includes(k))) return false
+      }
+      if (dateRange) {
+        const d = inv.invoice_date || ''
+        if (d && (d < dateRange[0].format('YYYY-MM-DD') || d > dateRange[1].format('YYYY-MM-DD'))) return false
+      }
+      if (customerId && c.customer_id !== customerId) return false
+      return true
+    })
+    const map: Record<string, { barrels: number; quantity: number; invoiceAmount: number; count: number }> = {}
+    filteredInvoices.forEach(inv => {
+      const c = contractMap[inv.contract_id]
+      const name = c?.product_name || '未命名'
+      if (!map[name]) map[name] = { barrels: 0, quantity: 0, invoiceAmount: 0, count: 0 }
+      map[name].barrels += (inv.invoice_barrels || 0)
+      map[name].quantity += (inv.invoice_quantity || 0)
+      map[name].invoiceAmount += (inv.invoice_amount || 0)
+      map[name].count++
+    })
+    return Object.entries(map).map(([name, v], i) => ({
+      key: i + 1, seq: i + 1, product_name: name,
+      invoice_count: v.count,
+      barrels: v.barrels,
+      quantity: v.quantity,
+      invoice_amount: v.invoiceAmount
+    }))
+  }, [allSalesInvoices, contractMap, keyword, dateRange, customerId])
+
+  // ========== Tab 9: 按客户产品统计（基于开票记录逐张聚合）==========
+  const customerStatsData = useMemo(() => {
+    const filteredInvoices = allSalesInvoices.filter(inv => {
+      const c = contractMap[inv.contract_id]
+      if (!c) return false
+      if (keyword) {
+        const k = keyword.toLowerCase()
+        if (!((c.customer_name || '').toLowerCase().includes(k) ||
+          (c.product_name || '').toLowerCase().includes(k) ||
+          (inv.invoice_number || '').toLowerCase().includes(k))) return false
+      }
+      if (dateRange) {
+        const d = inv.invoice_date || ''
+        if (d && (d < dateRange[0].format('YYYY-MM-DD') || d > dateRange[1].format('YYYY-MM-DD'))) return false
+      }
+      if (customerId && c.customer_id !== customerId) return false
+      return true
+    })
+    const map: Record<string, Record<string, { barrels: number; quantity: number; invoiceAmount: number; count: number }>> = {}
+    filteredInvoices.forEach(inv => {
+      const c = contractMap[inv.contract_id]
+      const cust = c?.customer_name || '未命名'
+      const prod = c?.product_name || '未命名'
+      if (!map[cust]) map[cust] = {}
+      if (!map[cust][prod]) map[cust][prod] = { barrels: 0, quantity: 0, invoiceAmount: 0, count: 0 }
+      map[cust][prod].barrels += (inv.invoice_barrels || 0)
+      map[cust][prod].quantity += (inv.invoice_quantity || 0)
+      map[cust][prod].invoiceAmount += (inv.invoice_amount || 0)
+      map[cust][prod].count++
+    })
+    const rows: any[] = []
+    let idx = 1
+    Object.entries(map).forEach(([cust, prods]) => {
+      Object.entries(prods).forEach(([prod, v]) => {
+        rows.push({
+          key: idx, seq: idx++, customer_name: cust, product_name: prod,
+          invoice_count: v.count,
+          barrels: v.barrels,
+          quantity: v.quantity,
+          invoice_amount: v.invoiceAmount
+        })
+      })
+    })
+    return rows
+  }, [allSalesInvoices, contractMap, keyword, dateRange, customerId])
+
+  const receivableColumns = [
+    ...baseCols,
+    { title: '已发货已开票', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+      const v = getReceivableBreakdown(r).deliveredInvoiced
+      return v > 0.01 ? fmt(v) : '-'
+    } },
+    { title: '已发货未开票', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+      const v = getReceivableBreakdown(r).deliveredUninvoiced
+      return v > 0.01 ? fmt(v) : '-'
+    } },
+    { title: '未发货已开票', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+      const v = getReceivableBreakdown(r).undeliveredInvoiced
+      return v > 0.01 ? fmt(v) : '-'
+    } },
+    { title: '未发货未开票', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+      const v = getReceivableBreakdown(r).undeliveredUninvoiced
+      return v > 0.01 ? fmt(v) : '-'
+    } },
+    { title: '未发货已收款', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+      const v = getReceivableBreakdown(r).undeliveredPaid
+      return v > 0.01 ? fmt(v) : '-'
+    } },
+    { title: '应收款到期日', dataIndex: 'payment_due_date', width: 110, render: fmt0 }
+  ]
+
+  // ========== 打印 ==========
+  const tabTitleMap: Record<string, string> = {
+    summary: '合同总表',
+    paymentStat: '收款统计',
+    undeliveredUninvoiced: '未送未开票',
+    deliveredUninvoiced: '已送未开票',
+    thisMonthInvoiced: '本月已开票',
+    receivable: '应收账款明细',
+    productStats: '产品销售统计',
+    customerStats: '客户产品销售统计'
+  }
+
+  const getCurrentData = (): any[] => {
+    const map: Record<string, any[]> = {
+      summary: summaryData,
+      paymentStat: paymentStatData,
+      undeliveredUninvoiced: undeliveredUninvoicedData,
+      deliveredUninvoiced: deliveredUninvoicedData,
+      thisMonthInvoiced: thisMonthInvoicedData,
+      receivable: receivableData,
+      productStats: productStatsData,
+      customerStats: customerStatsData
+    }
+    return map[activeTab] || []
+  }
+
+  const handlePrint = () => {
+    const title = tabTitleMap[activeTab] || '报表'
+    const data = getCurrentData()
+    const now = dayjs().format('YYYY-MM-DD HH:mm')
+    const printWindow = window.open('', '_blank')
+    if (!printWindow) return
+
+    // 根据tab构造不同的列
+    let headers: string[] = []
+    let rows: string[][] = []
+    if (activeTab === 'summary') {
+      headers = ['合同编号', '签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '合同款', '已收款', '未收款', '已送(kg)', '未送(kg)', '开票日期', '数电票号', '开票金额', '应收款日期', '到款日期', '备注']
+      rows = data.map((r: any) => [
+        r.contract_no || '', r.contract_date || '', r.customer_name || '', r.product_name || '',
+        r.barrels ?? '', r.net_weight_per_barrel ?? '', (r.quantity || 0).toFixed(2),
+        (r.contract_amount || 0).toFixed(2), (paymentTotalByContract[r.id] || 0).toFixed(2),
+        ((r.contract_amount || 0) - (paymentTotalByContract[r.id] || 0)).toFixed(2),
+        (deliveryTotalByContract[r.id] || 0).toFixed(2), ((r.quantity || 0) - (deliveryTotalByContract[r.id] || 0)).toFixed(2),
+        r.invoice_date || '', r.invoice_number || '', (r.invoice_amount || 0).toFixed(2),
+        r.payment_due_date || '', r.payment_received_date || '', r.notes || ''
+      ])
+    } else if (activeTab === 'paymentStat') {
+      headers = ['签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '已收款(电汇)', '已收款(承兑)', '收款时间', '备注']
+      rows = data.map((r: any) => [
+        r.contract?.contract_date || '', r.contract?.customer_name || '', r.contract?.product_name || '',
+        r.contract?.barrels ?? '', r.contract?.net_weight_per_barrel ?? '', (r.contract?.quantity || 0).toFixed(2),
+        r.payment_method === '电汇' ? (r.amount || 0).toFixed(2) : '',
+        r.payment_method === '承兑' ? (r.amount || 0).toFixed(2) : '',
+        r.payment_date || '', r.note || ''
+      ])
+    } else if (activeTab === 'receivable') {
+      headers = ['签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '已发货已开票', '已发货未开票', '未发货已开票', '未发货未开票', '未发货已收款', '应收款到期日']
+      rows = data.map((r: any) => {
+        const b = getReceivableBreakdown(r)
+        return [
+          r.contract_date || '', r.customer_name || '', r.product_name || '',
+          r.barrels ?? '', r.net_weight_per_barrel ?? '', (r.quantity || 0).toFixed(2),
+          b.deliveredInvoiced > 0.01 ? b.deliveredInvoiced.toFixed(2) : '',
+          b.deliveredUninvoiced > 0.01 ? b.deliveredUninvoiced.toFixed(2) : '',
+          b.undeliveredInvoiced > 0.01 ? b.undeliveredInvoiced.toFixed(2) : '',
+          b.undeliveredUninvoiced > 0.01 ? b.undeliveredUninvoiced.toFixed(2) : '',
+          b.undeliveredPaid > 0.01 ? b.undeliveredPaid.toFixed(2) : '',
+          r.payment_due_date || ''
+        ]
+      })
+    } else if (activeTab === 'thisMonthInvoiced') {
+      headers = ['签订日期', '单位名称', '品名', '开票桶数', '每桶净重', '开票数量(kg)', '开票日期', '数电票号', '开票金额', '批次号', '备注']
+      rows = data.map((r: any) => [
+        r.contract_date || '', r.customer_name || '', r.product_name || '',
+        r.invoice_barrels ?? '', r.invoice_net_weight_per_barrel ?? '', (r.invoice_quantity || 0).toFixed(2),
+        r.invoice_date || '', r.invoice_number || '', (r.invoice_amount || 0).toFixed(2),
+        r.batch_no || '', r.notes || ''
+      ])
+    } else if (activeTab === 'productStats') {
+      headers = ['序号', '产品名称', '桶数', '数量(kg)', '开票金额']
+      rows = data.map((r: any) => [
+        String(r.seq), r.product_name || '', String(r.barrels || 0),
+        (r.quantity || 0).toFixed(2), (r.invoice_amount || 0).toFixed(2)
+      ])
+    } else if (activeTab === 'customerStats') {
+      headers = ['序号', '客户名称', '产品项目', '桶数', '数量(kg)', '开票金额']
+      rows = data.map((r: any) => [
+        String(r.seq), r.customer_name || '', r.product_name || '',
+        String(r.barrels || 0), (r.quantity || 0).toFixed(2), (r.invoice_amount || 0).toFixed(2)
+      ])
+    } else {
+      // 未送未开票 / 已送未开票
+      const amountLabel = tabTitleMap[activeTab] + '金额'
+      const amountField = activeTab === 'undeliveredUninvoiced' ? 'undelivered_amount' : 'uninvoiced_amount'
+      headers = ['签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', amountLabel, '备注']
+      rows = data.map((r: any) => [
+        r.contract_date || '', r.customer_name || '', r.product_name || '',
+        r.barrels ?? '', r.net_weight_per_barrel ?? '', (r.quantity || 0).toFixed(2),
+        (r[amountField] || 0).toFixed(2), r.notes || ''
+      ])
+    }
+
+    const html = `<html><head><title>${title}</title>
+      <style>body{font-family:'Microsoft YaHei',sans-serif;padding:20px}h2{text-align:center}.meta{text-align:right;color:#999;margin-bottom:16px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:6px 8px;font-size:12px;text-align:left}th{background:#fafafa}</style>
+      </head><body><h2>${title}</h2>
+      <div class="meta">公司：${currentCompany?.name || ''} | 打印时间：${now} | 共 ${data.length} 条</div>
+      <table><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>
+      </body></html>`
+    printWindow.document.write(html)
+    printWindow.document.close()
+    printWindow.print()
+  }
+
+  const handleExport = () => {
+    const data = getCurrentData()
+    if (data.length === 0) { message.warning('没有数据可导出'); return }
+    const fileName = `${tabTitleMap[activeTab] || '报表'}_${dayjs().format('YYYYMMDD')}.csv`
+
+    let csvHeaders: string[] = []
+    let csvRows: string[][] = []
+
+    if (activeTab === 'summary') {
+      csvHeaders = ['合同编号', '签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '合同款', '已收款', '未收款', '已送(kg)', '未送(kg)', '开票日期', '数电票号', '开票金额', '应收款日期', '到款日期', '备注']
+      csvRows = data.map((r: any) => [
+        r.contract_no || '', r.contract_date || '', r.customer_name || '', r.product_name || '',
+        r.barrels ?? '', r.net_weight_per_barrel ?? '', (r.quantity || 0).toFixed(2),
+        (r.contract_amount || 0).toFixed(2), (paymentTotalByContract[r.id] || 0).toFixed(2),
+        ((r.contract_amount || 0) - (paymentTotalByContract[r.id] || 0)).toFixed(2),
+        (deliveryTotalByContract[r.id] || 0).toFixed(2), ((r.quantity || 0) - (deliveryTotalByContract[r.id] || 0)).toFixed(2),
+        r.invoice_date || '', r.invoice_number || '', (r.invoice_amount || 0).toFixed(2),
+        r.payment_due_date || '', r.payment_received_date || '', r.notes || ''
+      ])
+    } else if (activeTab === 'paymentStat') {
+      csvHeaders = ['签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '已收款(电汇)', '已收款(承兑)', '收款时间', '备注']
+      csvRows = data.map((r: any) => [
+        r.contract?.contract_date || '', r.contract?.customer_name || '', r.contract?.product_name || '',
+        r.contract?.barrels ?? '', r.contract?.net_weight_per_barrel ?? '', (r.contract?.quantity || 0).toFixed(2),
+        r.payment_method === '电汇' ? (r.amount || 0).toFixed(2) : '',
+        r.payment_method === '承兑' ? (r.amount || 0).toFixed(2) : '',
+        r.payment_date || '', r.note || ''
+      ])
+    } else if (activeTab === 'receivable') {
+      csvHeaders = ['签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '已发货已开票', '已发货未开票', '未发货已开票', '未发货未开票', '未发货已收款', '应收款到期日']
+      csvRows = data.map((r: any) => {
+        const b = getReceivableBreakdown(r)
+        return [
+          r.contract_date || '', r.customer_name || '', r.product_name || '',
+          r.barrels ?? '', r.net_weight_per_barrel ?? '', (r.quantity || 0).toFixed(2),
+          b.deliveredInvoiced > 0.01 ? b.deliveredInvoiced.toFixed(2) : '',
+          b.deliveredUninvoiced > 0.01 ? b.deliveredUninvoiced.toFixed(2) : '',
+          b.undeliveredInvoiced > 0.01 ? b.undeliveredInvoiced.toFixed(2) : '',
+          b.undeliveredUninvoiced > 0.01 ? b.undeliveredUninvoiced.toFixed(2) : '',
+          b.undeliveredPaid > 0.01 ? b.undeliveredPaid.toFixed(2) : '',
+          r.payment_due_date || ''
+        ]
+      })
+    } else if (activeTab === 'thisMonthInvoiced') {
+      csvHeaders = ['签订日期', '单位名称', '品名', '开票桶数', '每桶净重', '开票数量(kg)', '开票日期', '数电票号', '开票金额', '批次号', '备注']
+      csvRows = data.map((r: any) => [
+        r.contract_date || '', r.customer_name || '', r.product_name || '',
+        r.invoice_barrels ?? '', r.invoice_net_weight_per_barrel ?? '', (r.invoice_quantity || 0).toFixed(2),
+        r.invoice_date || '', r.invoice_number || '', (r.invoice_amount || 0).toFixed(2),
+        r.batch_no || '', r.notes || ''
+      ])
+    } else if (activeTab === 'productStats') {
+      csvHeaders = ['序号', '产品名称', '桶数', '数量(kg)', '开票金额']
+      csvRows = data.map((r: any) => [
+        String(r.seq), r.product_name || '', String(r.barrels || 0),
+        (r.quantity || 0).toFixed(2), (r.invoice_amount || 0).toFixed(2)
+      ])
+    } else if (activeTab === 'customerStats') {
+      csvHeaders = ['序号', '客户名称', '产品项目', '桶数', '数量(kg)', '开票金额']
+      csvRows = data.map((r: any) => [
+        String(r.seq), r.customer_name || '', r.product_name || '',
+        String(r.barrels || 0), (r.quantity || 0).toFixed(2), (r.invoice_amount || 0).toFixed(2)
+      ])
+    } else {
+      // 未送未开票 / 已送未开票
+      const amountField = activeTab === 'undeliveredUninvoiced' ? 'undelivered_amount' : 'uninvoiced_amount'
+      csvHeaders = ['签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '金额', '备注']
+      csvRows = data.map((r: any) => [
+        r.contract_date || '', r.customer_name || '', r.product_name || '',
+        r.barrels ?? '', r.net_weight_per_barrel ?? '', (r.quantity || 0).toFixed(2),
+        (r[amountField] || 0).toFixed(2), r.notes || ''
+      ])
+    }
+
+    const csv = '\uFEFF' + [csvHeaders, ...csvRows].map(r => r.map(c => `"${c}"`).join(',')).join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = fileName
+    a.click()
+    URL.revokeObjectURL(url)
+    message.success(`已导出 ${data.length} 条数据`)
+  }
+
+  const FilterBar = () => (
+    <Card size="small" style={{ marginBottom: 16 }}>
+      <Space wrap>
+        <Input prefix={<SearchOutlined />} placeholder="搜索合同编号/客户/产品/发票号"
+          value={keyword} onChange={e => setKeyword(e.target.value)}
+          style={{ width: 280 }} allowClear />
+        <RangePicker value={dateRange} onChange={(v) => setDateRange(v as any)} />
+        <Select value={customerId} onChange={(v) => setCustomerId(v)}
+          style={{ width: 160 }} allowClear placeholder="选择客户"
+          showSearch optionFilterProp="label"
+          options={customers.map(c => ({ label: c.name, value: c.id }))} />
+        <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
+        <Button icon={<PrinterOutlined />} onClick={handlePrint}>打印</Button>
+        <Button icon={<ExportOutlined />} onClick={handleExport}>导出CSV</Button>
+      </Space>
+    </Card>
+  )
+
+  const StatCards = ({ stats }: { stats: { title: string; value: number; prefix?: string; color?: string }[] }) => (
+    <Row gutter={12} style={{ marginBottom: 16 }}>
+      {stats.map((s, i) => (
+        <Col span={Math.floor(24 / stats.length)} key={i}>
+          <Card size="small"><Statistic title={s.title} value={s.value}
+            precision={s.prefix === '¥' ? 2 : 0} prefix={s.prefix}
+            valueStyle={{ color: s.color }} /></Card>
+        </Col>
+      ))}
+    </Row>
+  )
+
+  // 未送未开票/已送未开票通用列
+  const amountColumns = (label: string, field: string) => [
+    ...baseCols,
+    { title: label, width: 120, align: 'right' as const, render: (_: any, r: any) => fmt(r[field]) },
+    { title: '备注', dataIndex: 'notes', width: 200, ellipsis: true, render: fmt0 }
+  ]
+
+  const allTabItems = [
+    {
+            key: 'summary',
+            label: <span><ContainerOutlined /> 合同总表</span>,
+            children: (
+              <>
+                <StatCards stats={[
+                  { title: '合同总数', value: summaryStats.total, color: '#1677ff' },
+                  { title: '合同总金额', value: summaryStats.amount, prefix: '¥', color: '#1677ff' },
+                  { title: '已收款总额', value: summaryStats.paid, prefix: '¥', color: '#52c41a' },
+                  { title: '已发货数', value: summaryStats.delivered, color: '#722ed1' }
+                ]} />
+                <div style={{ marginBottom: 8, textAlign: 'right' }}>
+                  <Popover content={summaryColSelector} title="列显示设置" trigger="click" placement="bottomRight">
+                    <Button size="small" icon={<SettingOutlined />}>列设置</Button>
+                  </Popover>
+                </div>
+                <BatchDeleteBar
+                  count={selectedRowKeys.length}
+                  onDelete={handleBatchDeleteContracts}
+                  onClear={clearSelection}
+                  entityName="个合同"
+                />
+                <Table columns={visibleSummaryColumns as any} dataSource={summaryData} rowKey="id"
+                  size="small" loading={loading}
+                  scroll={{ x: 'max-content' }}
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
+                  rowClassName={(r) => `${r.is_overdue ? 'overdue-row ' : ''}${isSelected(r.id) ? 'row-selected' : ''}`}
+                  onRow={(r) => ({
+                    onClick: (e) => {
+                      const target = e.target as HTMLElement
+                      if (target.closest('button') || target.closest('a') || target.closest('.ant-popover')) return
+                      toggleRow(r.id)
+                    }
+                  })} />
+              </>
+            )
+          },
+          {
+            key: 'paymentStat',
+            label: <span><DollarOutlined /> 收款统计</span>,
+            children: (
+              <>
+                <StatCards stats={[
+                  { title: '收款笔数', value: paymentStatData.length, color: '#1677ff' },
+                  { title: '收款总额', value: paymentStatData.reduce((s, p) => s + (p.amount || 0), 0), prefix: '¥', color: '#52c41a' },
+                  { title: '电汇金额', value: paymentStatData.filter(p => p.payment_method === '电汇').reduce((s, p) => s + (p.amount || 0), 0), prefix: '¥', color: '#1677ff' },
+                  { title: '承兑金额', value: paymentStatData.filter(p => p.payment_method === '承兑').reduce((s, p) => s + (p.amount || 0), 0), prefix: '¥', color: '#722ed1' }
+                ]} />
+                <BatchDeleteBar
+                  count={selectedRowKeys.length}
+                  onDelete={handleBatchDeletePayments}
+                  onClear={clearSelection}
+                  entityName="条收款"
+                />
+                <Table columns={paymentStatColumns} dataSource={paymentStatData} rowKey="id"
+                  size="small" loading={loading}
+                  scroll={{ x: 'max-content' }}
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
+                  rowClassName={(r) => isSelected(r.id) ? 'row-selected' : ''}
+                  onRow={(r) => ({
+                    onClick: (e) => {
+                      const target = e.target as HTMLElement
+                      if (target.closest('button') || target.closest('a') || target.closest('.ant-popover')) return
+                      toggleRow(r.id)
+                    }
+                  })} />
+              </>
+            )
+          },
+          {
+            key: 'undeliveredUninvoiced',
+            label: <span><CarOutlined /> 未送未开票</span>,
+            children: (
+              <>
+                <StatCards stats={[
+                  { title: '未送未开票数', value: undeliveredUninvoicedData.length, color: '#fa8c16' },
+                  { title: '总金额', value: undeliveredUninvoicedData.reduce((s, c) => s + (c.undelivered_amount || 0), 0), prefix: '¥', color: '#fa8c16' },
+                  { title: '逾期数', value: undeliveredUninvoicedData.filter(c => c.is_overdue).length, color: '#ff4d4f' },
+                  { title: '逾期金额', value: undeliveredUninvoicedData.filter(c => c.is_overdue).reduce((s, c) => s + (c.undelivered_amount || 0), 0), prefix: '¥', color: '#ff4d4f' }
+                ]} />
+                <Table columns={amountColumns('未送未开票金额', 'undelivered_amount')} dataSource={undeliveredUninvoicedData} rowKey="id"
+                  size="small" loading={loading}
+                  scroll={{ x: 'max-content' }}
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
+                  rowClassName={(r) => r.is_overdue ? 'overdue-row' : ''} />
+              </>
+            )
+          },
+          {
+            key: 'deliveredUninvoiced',
+            label: <span><AuditOutlined /> 已送未开票</span>,
+            children: (
+              <>
+                <StatCards stats={[
+                  { title: '已送未开票数', value: deliveredUninvoicedData.length, color: '#1677ff' },
+                  { title: '总金额', value: deliveredUninvoicedData.reduce((s, c) => s + (c.uninvoiced_amount || 0), 0), prefix: '¥', color: '#1677ff' },
+                  { title: '已送(kg)', value: deliveredUninvoicedData.reduce((s, c) => s + (deliveryTotalByContract[c.id] || 0), 0), color: '#52c41a' },
+                  { title: '逾期数', value: deliveredUninvoicedData.filter(c => c.is_overdue).length, color: '#ff4d4f' }
+                ]} />
+                <Table columns={amountColumns('已送未开票金额', 'uninvoiced_amount')} dataSource={deliveredUninvoicedData} rowKey="id"
+                  size="small" loading={loading}
+                  scroll={{ x: 'max-content' }}
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }} />
+              </>
+            )
+          },
+          {
+            key: 'thisMonthInvoiced',
+            label: <span><FileTextOutlined /> 本月已开票</span>,
+            children: (
+              <>
+                <StatCards stats={[
+                  { title: '本月开票份数', value: thisMonthInvoicedData.length, color: '#52c41a' },
+                  { title: '开票总金额', value: thisMonthInvoicedData.reduce((s, c) => s + (c.invoice_amount || 0), 0), prefix: '¥', color: '#52c41a' },
+                  { title: '开票桶数', value: thisMonthInvoicedData.reduce((s, c) => s + (c.invoice_barrels || 0), 0), color: '#1677ff' },
+                  { title: '开票数量(kg)', value: thisMonthInvoicedData.reduce((s, c) => s + (c.invoice_quantity || 0), 0), color: '#fa8c16' }
+                ]} />
+                <Table columns={[...baseCols,
+                  { title: '开票日期', dataIndex: 'invoice_date', width: 100 },
+                  { title: '数电票号', dataIndex: 'invoice_number', width: 180 },
+                  { title: '开票金额', dataIndex: 'invoice_amount', width: 120, align: 'right' as const, render: (v: number) => fmt(v) },
+                  { title: '批次号', dataIndex: 'batch_no', width: 100, render: (v: string) => <Tag color="purple">{v}</Tag> },
+                  { title: '备注', dataIndex: 'notes', width: 160, ellipsis: true, render: fmt0 }
+                ]} dataSource={thisMonthInvoicedData} rowKey="id" size="small" loading={loading}
+                  scroll={{ x: 'max-content' }}
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }} />
+              </>
+            )
+          },
+          {
+            key: 'receivable',
+            label: <span><AuditOutlined /> 应收账款</span>,
+            children: (
+              <>
+                <StatCards stats={[
+                  { title: '应收合同数', value: receivableData.length, color: '#1677ff' },
+                  { title: '已发货应收', value: receivableData.reduce((s, c) => {
+                    const deliveredQty = deliveryTotalByContract[c.id] || 0
+                    const contractQty = c.quantity || 0
+                    const unitPrice = contractQty > 0 ? (c.contract_amount || 0) / contractQty : 0
+                    const deliveredAmount = deliveredQty * unitPrice
+                    const paid = paymentTotalByContract[c.id] || 0
+                    const paidToDelivery = Math.min(paid, deliveredAmount)
+                    return s + Math.max(0, deliveredAmount - paidToDelivery)
+                  }, 0), prefix: '¥', color: '#1677ff' },
+                  { title: '逾期数', value: receivableData.filter(c => c.is_overdue).length, color: '#ff4d4f' }
+                ]} />
+                <Table columns={receivableColumns} dataSource={receivableData} rowKey="id"
+                  size="small" loading={loading}
+                  scroll={{ x: 'max-content' }}
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
+                  rowClassName={(r) => r.is_overdue ? 'overdue-row' : ''} />
+              </>
+            )
+          },
+          {
+            key: 'productStats',
+            label: <span><BarChartOutlined /> 产品销售统计</span>,
+            children: (
+              <>
+                <StatCards stats={[
+                  { title: '产品种类', value: productStatsData.length, color: '#1677ff' },
+                  { title: '开票总额', value: productStatsData.reduce((s, r) => s + r.invoice_amount, 0), prefix: '¥', color: '#722ed1' },
+                  { title: '总桶数', value: productStatsData.reduce((s, r) => s + r.barrels, 0), color: '#52c41a' },
+                  { title: '总数量(kg)', value: productStatsData.reduce((s, r) => s + r.quantity, 0), color: '#fa8c16' }
+                ]} />
+                <Table
+                  columns={[
+                    { title: '序号', dataIndex: 'seq', width: 60 },
+                    { title: '产品名称', dataIndex: 'product_name', width: 180 },
+                    { title: '桶数', dataIndex: 'barrels', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
+                    { title: '数量(kg)', dataIndex: 'quantity', width: 120, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
+                    { title: '开票金额', dataIndex: 'invoice_amount', width: 140, align: 'right' as const, render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
+                  ]}
+                  dataSource={productStatsData} rowKey="key" size="small" loading={loading}
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
+                  summary={(pageData) => {
+                    const barrels = pageData.reduce((s, r: any) => s + (r.barrels || 0), 0)
+                    const qty = pageData.reduce((s, r: any) => s + (r.quantity || 0), 0)
+                    const inv = pageData.reduce((s, r: any) => s + (r.invoice_amount || 0), 0)
+                    return (
+                      <Table.Summary fixed>
+                        <Table.Summary.Row>
+                          <Table.Summary.Cell index={0}>合计</Table.Summary.Cell>
+                          <Table.Summary.Cell index={1} />
+                          <Table.Summary.Cell index={2} align="right">{barrels}</Table.Summary.Cell>
+                          <Table.Summary.Cell index={3} align="right">{qty.toFixed(2)}</Table.Summary.Cell>
+                          <Table.Summary.Cell index={4} align="right">¥{inv.toLocaleString(undefined, { minimumFractionDigits: 2 })}</Table.Summary.Cell>
+                        </Table.Summary.Row>
+                      </Table.Summary>
+                    )
+                  }}
+                />
+              </>
+            )
+          },
+          {
+            key: 'customerStats',
+            label: <span><TeamOutlined /> 客户产品销售统计</span>,
+            children: (
+              <>
+                <StatCards stats={[
+                  { title: '客户数', value: new Set(customerStatsData.map(r => r.customer_name)).size, color: '#1677ff' },
+                  { title: '开票项目数', value: customerStatsData.length, color: '#52c41a' },
+                  { title: '开票总额', value: customerStatsData.reduce((s, r) => s + r.invoice_amount, 0), prefix: '¥', color: '#722ed1' },
+                  { title: '总桶数', value: customerStatsData.reduce((s, r) => s + r.barrels, 0), color: '#fa8c16' }
+                ]} />
+                <Table
+                  columns={[
+                    { title: '序号', dataIndex: 'seq', width: 60 },
+                    { title: '客户名称', dataIndex: 'customer_name', width: 200 },
+                    { title: '产品项目', dataIndex: 'product_name', width: 180 },
+                    { title: '桶数', dataIndex: 'barrels', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
+                    { title: '数量(kg)', dataIndex: 'quantity', width: 120, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
+                    { title: '开票金额', dataIndex: 'invoice_amount', width: 140, align: 'right' as const, render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
+                  ]}
+                  dataSource={customerStatsData} rowKey="key" size="small" loading={loading}
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
+                  summary={(pageData) => {
+                    const barrels = pageData.reduce((s, r: any) => s + (r.barrels || 0), 0)
+                    const qty = pageData.reduce((s, r: any) => s + (r.quantity || 0), 0)
+                    const inv = pageData.reduce((s, r: any) => s + (r.invoice_amount || 0), 0)
+                    return (
+                      <Table.Summary fixed>
+                        <Table.Summary.Row>
+                          <Table.Summary.Cell index={0}>合计</Table.Summary.Cell>
+                          <Table.Summary.Cell index={1} />
+                          <Table.Summary.Cell index={2} />
+                          <Table.Summary.Cell index={3} align="right">{barrels}</Table.Summary.Cell>
+                          <Table.Summary.Cell index={4} align="right">{qty.toFixed(2)}</Table.Summary.Cell>
+                          <Table.Summary.Cell index={5} align="right">¥{inv.toLocaleString(undefined, { minimumFractionDigits: 2 })}</Table.Summary.Cell>
+                        </Table.Summary.Row>
+                      </Table.Summary>
+                    )
+                  }}
+                />
+              </>
+            )
+          }
+  ]
+
+  return (
+    <div>
+      <FilterBar />
+      <Tabs
+        activeKey={activeTab}
+        onChange={(k) => { setActiveTab(k); clearSelection() }}
+        size="small"
+        type="line"
+        items={allTabItems}
+      />
+      <style>{`.overdue-row { background: #fff2f0 !important; }`}</style>
+    </div>
+  )
+}
