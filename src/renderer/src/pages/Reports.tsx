@@ -148,6 +148,9 @@ export default function Reports() {
   }, [allSalesInvoices])
 
   // 计算合同的四类金额拆分（按已发货数量比例）
+  // 前四列均为应收款（扣除已收款后的余额），按抵扣顺序依次扣减
+  // 抵扣顺序：已发货已开票 → 未发货已开票 → 已发货未开票 → 未发货未开票
+  // undeliveredPaid 为已收款中对应未发货部分的金额（预收款）
   const getReceivableBreakdown = useCallback((r: Contract) => {
     const deliveredQty = deliveryTotalByContract[r.id] || 0
     const contractQty = r.quantity || 0
@@ -158,13 +161,33 @@ export default function Reports() {
     const invoicedAmt = invoiceTotalByContract[r.id]?.amount || 0
     const paid = paymentTotalByContract[r.id] || 0
 
-    const deliveredInvoiced = Math.min(deliveredAmount, invoicedAmt)
-    const deliveredUninvoiced = Math.max(0, deliveredAmount - invoicedAmt)
-    const undeliveredInvoiced = Math.max(0, invoicedAmt - deliveredAmount)
-    const undeliveredUninvoiced = Math.max(0, undeliveredAmount - undeliveredInvoiced)
-    // 收款优先抵扣已开票部分，超出已开票的为预收款；预收款再抵扣已发货未开票部分，剩余为未发货已收款
-    const prepaid = Math.max(0, paid - invoicedAmt)
-    const undeliveredPaid = Math.max(0, prepaid - deliveredUninvoiced)
+    // 各分类总金额
+    const deliveredInvoicedTotal = Math.min(deliveredAmount, invoicedAmt)
+    const undeliveredInvoicedTotal = Math.max(0, invoicedAmt - deliveredAmount)
+    const deliveredUninvoicedTotal = Math.max(0, deliveredAmount - invoicedAmt)
+    const undeliveredUninvoicedTotal = Math.max(0, undeliveredAmount - undeliveredInvoicedTotal)
+
+    // 按顺序抵扣已收款，计算各分类的应收款余额
+    let remaining = paid
+
+    const paidAgainstDI = Math.min(remaining, deliveredInvoicedTotal)
+    remaining -= paidAgainstDI
+    const deliveredInvoiced = deliveredInvoicedTotal - paidAgainstDI
+
+    const paidAgainstUI = Math.min(remaining, undeliveredInvoicedTotal)
+    remaining -= paidAgainstUI
+    const undeliveredInvoiced = undeliveredInvoicedTotal - paidAgainstUI
+
+    const paidAgainstDU = Math.min(remaining, deliveredUninvoicedTotal)
+    remaining -= paidAgainstDU
+    const deliveredUninvoiced = deliveredUninvoicedTotal - paidAgainstDU
+
+    const paidAgainstUU = Math.min(remaining, undeliveredUninvoicedTotal)
+    remaining -= paidAgainstUU
+    const undeliveredUninvoiced = undeliveredUninvoicedTotal - paidAgainstUU
+
+    // 未发货已收款 = 已收款中抵扣未发货部分的金额
+    const undeliveredPaid = paidAgainstUI + paidAgainstUU
 
     return { deliveredInvoiced, deliveredUninvoiced, undeliveredInvoiced, undeliveredUninvoiced, undeliveredPaid }
   }, [deliveryTotalByContract, invoiceTotalByContract, paymentTotalByContract])
@@ -360,7 +383,10 @@ export default function Reports() {
       const contractAmt = c.contract_amount || 0
       const unitPrice = contractQty > 0 ? contractAmt / contractQty : 0
       const undeliveredAmount = undeliveredQty * unitPrice
-      return { ...c, undelivered_qty: undeliveredQty, undelivered_amount: undeliveredAmount }
+      const deliveredRatio = contractQty > 0 ? deliveredQty / contractQty : 0
+      const deliveredBarrels = Math.round((c.barrels || 0) * deliveredRatio * 100) / 100
+      const undeliveredBarrels = Math.max(0, (c.barrels || 0) - deliveredBarrels)
+      return { ...c, undelivered_qty: undeliveredQty, undelivered_amount: undeliveredAmount, undelivered_barrels: undeliveredBarrels }
     })
   }, [baseFiltered, deliveryTotalByContract, invoiceTotalByContract])
 
@@ -384,7 +410,9 @@ export default function Reports() {
       const deliveredAmount = deliveredQty * unitPrice
       const invoicedAmt = invoiceTotalByContract[c.id]?.amount || 0
       const uninvoicedAmount = Math.max(0, deliveredAmount - invoicedAmt)
-      return { ...c, delivered_amount: deliveredAmount, uninvoiced_amount: uninvoicedAmount }
+      const deliveredRatio = contractQty > 0 ? deliveredQty / contractQty : 0
+      const deliveredBarrels = Math.round((c.barrels || 0) * deliveredRatio * 100) / 100
+      return { ...c, delivered_amount: deliveredAmount, uninvoiced_amount: uninvoicedAmount, delivered_barrels: deliveredBarrels, delivered_qty: deliveredQty }
     })
   }, [baseFiltered, deliveryTotalByContract, invoiceTotalByContract])
 
@@ -531,19 +559,19 @@ export default function Reports() {
 
   const receivableColumns = [
     ...baseCols,
-    { title: '已发货已开票', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+    { title: '已发货已开票（元）', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
       const v = getReceivableBreakdown(r).deliveredInvoiced
       return v > 0.01 ? fmt(v) : '-'
     } },
-    { title: '已发货未开票', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+    { title: '已发货未开票（元）', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
       const v = getReceivableBreakdown(r).deliveredUninvoiced
       return v > 0.01 ? fmt(v) : '-'
     } },
-    { title: '未发货已开票', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+    { title: '未发货已开票（元）', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
       const v = getReceivableBreakdown(r).undeliveredInvoiced
       return v > 0.01 ? fmt(v) : '-'
     } },
-    { title: '未发货未开票', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
+    { title: '未发货未开票（元）', width: 120, align: 'right' as const, render: (_: any, r: Contract) => {
       const v = getReceivableBreakdown(r).undeliveredUninvoiced
       return v > 0.01 ? fmt(v) : '-'
     } },
@@ -611,7 +639,7 @@ export default function Reports() {
         r.payment_date || '', r.note || ''
       ])
     } else if (activeTab === 'receivable') {
-      headers = ['签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '已发货已开票', '已发货未开票', '未发货已开票', '未发货未开票', '未发货已收款', '应收款到期日']
+      headers = ['签订日期', '单位名称', '品名', '桶数', '净重/桶', '数量(kg)', '已发货已开票（元）', '已发货未开票（元）', '未发货已开票（元）', '未发货未开票（元）', '未发货已收款', '应收款到期日']
       rows = data.map((r: any) => {
         const b = getReceivableBreakdown(r)
         return [
@@ -785,8 +813,14 @@ export default function Reports() {
   )
 
   // 未送未开票/已送未开票通用列
-  const amountColumns = (label: string, field: string) => [
-    ...baseCols,
+  const amountColumns = (label: string, field: string, barrelsField?: string, quantityField?: string) => [
+    { title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
+    { title: '签订日期', dataIndex: 'contract_date', width: 100 },
+    { title: '单位名称', dataIndex: 'customer_name', width: 160 },
+    { title: '品名', dataIndex: 'product_name', width: 120 },
+    { title: '桶数', width: 70, align: 'right' as const, render: (_: any, r: any) => barrelsField ? r[barrelsField] ?? '-' : r.barrels ?? '-' },
+    { title: '净重/桶', dataIndex: 'net_weight_per_barrel', width: 90, align: 'right' as const },
+    { title: '数量(kg)', width: 90, align: 'right' as const, render: (_: any, r: any) => quantityField ? (r[quantityField] || 0).toFixed(2) : (r.quantity || 0).toFixed(2) },
     { title: label, width: 120, align: 'right' as const, render: (_: any, r: any) => fmt(r[field]) },
     { title: '备注', dataIndex: 'notes', width: 200, ellipsis: true, render: fmt0 }
   ]
@@ -825,7 +859,37 @@ export default function Reports() {
                       if (target.closest('button') || target.closest('a') || target.closest('.ant-popover')) return
                       toggleRow(r.id)
                     }
-                  })} />
+                  })}
+                  summary={() => {
+                    const tm: Record<string, number> = {
+                      barrels: summaryData.reduce((s, c) => s + (c.barrels || 0), 0),
+                      quantity: summaryData.reduce((s, c) => s + (c.quantity || 0), 0),
+                      product_amount: summaryData.reduce((s, c) => s + (c.product_amount || 0), 0),
+                      freight: summaryData.reduce((s, c) => s + (c.freight || 0), 0),
+                      packaging_fee: summaryData.reduce((s, c) => s + (c.packaging_fee || 0), 0),
+                      discount: summaryData.reduce((s, c) => s + (c.discount || 0), 0),
+                      other_fee: summaryData.reduce((s, c) => s + (c.other_fee || 0), 0),
+                      contract_amount: summaryData.reduce((s, c) => s + (c.contract_amount || 0), 0),
+                      paid: summaryData.reduce((s, c) => s + (paymentTotalByContract[c.id] || 0), 0),
+                      unpaid: summaryData.reduce((s, c) => s + Math.max(0, (c.contract_amount || 0) - (paymentTotalByContract[c.id] || 0)), 0),
+                      delivered_qty: summaryData.reduce((s, c) => s + (deliveryTotalByContract[c.id] || 0), 0),
+                      undelivered_qty: summaryData.reduce((s, c) => s + Math.max(0, (c.quantity || 0) - (deliveryTotalByContract[c.id] || 0)), 0),
+                      invoice_amount: summaryData.reduce((s, c) => s + (c.invoice_amount || 0), 0),
+                      agreed_acceptance_amount: summaryData.reduce((s, c) => s + (c.agreed_acceptance_amount || 0), 0),
+                      discount_after: summaryData.reduce((s, c) => { const v = c.agreed_acceptance_amount || 0; const r = c.discount_rate ?? 0.01; return s + (v > 0 ? v * (1 - r) : 0) }, 0),
+                    }
+                    return (
+                      <Table.Summary fixed>
+                        <Table.Summary.Row>
+                          {visibleSummaryColumns.map((col: any, i: number) => {
+                            if (i === 0) return <Table.Summary.Cell index={i} key={col.key}><strong>合计</strong></Table.Summary.Cell>
+                            const v = tm[col.key as string]
+                            return <Table.Summary.Cell index={i} key={col.key} align="right">{v ? fmt(v) : ''}</Table.Summary.Cell>
+                          })}
+                        </Table.Summary.Row>
+                      </Table.Summary>
+                    )
+                  }} />
               </>
             )
           },
@@ -857,7 +921,24 @@ export default function Reports() {
                       if (target.closest('button') || target.closest('a') || target.closest('.ant-popover')) return
                       toggleRow(r.id)
                     }
-                  })} />
+                  })}
+                  summary={() => (
+                    <Table.Summary fixed>
+                      <Table.Summary.Row>
+                        <Table.Summary.Cell index={0} />
+                        <Table.Summary.Cell index={1} />
+                        <Table.Summary.Cell index={2} />
+                        <Table.Summary.Cell index={3} />
+                        <Table.Summary.Cell index={4} />
+                        <Table.Summary.Cell index={5} />
+                        <Table.Summary.Cell index={6} />
+                        <Table.Summary.Cell index={7} align="right"><strong>{fmt(paymentStatData.filter(p => p.payment_method === '电汇').reduce((s, p) => s + (p.amount || 0), 0))}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={8} align="right"><strong>{fmt(paymentStatData.filter(p => p.payment_method === '承兑').reduce((s, p) => s + (p.amount || 0), 0))}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={9} />
+                        <Table.Summary.Cell index={10} />
+                      </Table.Summary.Row>
+                    </Table.Summary>
+                  )} />
               </>
             )
           },
@@ -872,11 +953,26 @@ export default function Reports() {
                   { title: '逾期数', value: undeliveredUninvoicedData.filter(c => c.is_overdue).length, color: '#ff4d4f' },
                   { title: '逾期金额', value: undeliveredUninvoicedData.filter(c => c.is_overdue).reduce((s, c) => s + (c.undelivered_amount || 0), 0), prefix: '¥', color: '#ff4d4f' }
                 ]} />
-                <Table columns={amountColumns('未送未开票金额', 'undelivered_amount')} dataSource={undeliveredUninvoicedData} rowKey="id"
+                <Table columns={amountColumns('未送未开票金额', 'undelivered_amount', 'undelivered_barrels', 'undelivered_qty')} dataSource={undeliveredUninvoicedData} rowKey="id"
                   size="small" loading={loading}
                   scroll={{ x: 'max-content' }}
                   pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
-                  rowClassName={(r) => r.is_overdue ? 'overdue-row' : ''} />
+                  rowClassName={(r) => r.is_overdue ? 'overdue-row' : ''}
+                  summary={() => (
+                    <Table.Summary fixed>
+                      <Table.Summary.Row>
+                        <Table.Summary.Cell index={0} />
+                        <Table.Summary.Cell index={1} />
+                        <Table.Summary.Cell index={2} />
+                        <Table.Summary.Cell index={3} />
+                        <Table.Summary.Cell index={4} align="right"><strong>{undeliveredUninvoicedData.reduce((s, c) => s + (c.undelivered_barrels || 0), 0)}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={5} />
+                        <Table.Summary.Cell index={6} align="right"><strong>{fmt(undeliveredUninvoicedData.reduce((s, c) => s + (c.undelivered_qty || 0), 0))}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={7} align="right"><strong>{fmt(undeliveredUninvoicedData.reduce((s, c) => s + (c.undelivered_amount || 0), 0))}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={8} />
+                      </Table.Summary.Row>
+                    </Table.Summary>
+                  )} />
               </>
             )
           },
@@ -891,10 +987,25 @@ export default function Reports() {
                   { title: '已送(kg)', value: deliveredUninvoicedData.reduce((s, c) => s + (deliveryTotalByContract[c.id] || 0), 0), color: '#52c41a' },
                   { title: '逾期数', value: deliveredUninvoicedData.filter(c => c.is_overdue).length, color: '#ff4d4f' }
                 ]} />
-                <Table columns={amountColumns('已送未开票金额', 'uninvoiced_amount')} dataSource={deliveredUninvoicedData} rowKey="id"
+                <Table columns={amountColumns('已送未开票金额', 'uninvoiced_amount', 'delivered_barrels', 'delivered_qty')} dataSource={deliveredUninvoicedData} rowKey="id"
                   size="small" loading={loading}
                   scroll={{ x: 'max-content' }}
-                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }} />
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
+                  summary={() => (
+                    <Table.Summary fixed>
+                      <Table.Summary.Row>
+                        <Table.Summary.Cell index={0} />
+                        <Table.Summary.Cell index={1} />
+                        <Table.Summary.Cell index={2} />
+                        <Table.Summary.Cell index={3} />
+                        <Table.Summary.Cell index={4} align="right"><strong>{deliveredUninvoicedData.reduce((s, c) => s + (c.delivered_barrels || 0), 0)}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={5} />
+                        <Table.Summary.Cell index={6} align="right"><strong>{fmt(deliveredUninvoicedData.reduce((s, c) => s + (c.delivered_qty || 0), 0))}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={7} align="right"><strong>{fmt(deliveredUninvoicedData.reduce((s, c) => s + (c.uninvoiced_amount || 0), 0))}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={8} />
+                      </Table.Summary.Row>
+                    </Table.Summary>
+                  )} />
               </>
             )
           },
@@ -917,7 +1028,25 @@ export default function Reports() {
                   { title: '备注', dataIndex: 'notes', width: 160, ellipsis: true, render: fmt0 }
                 ]} dataSource={thisMonthInvoicedData} rowKey="id" size="small" loading={loading}
                   scroll={{ x: 'max-content' }}
-                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }} />
+                  pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
+                  summary={() => (
+                    <Table.Summary fixed>
+                      <Table.Summary.Row>
+                        <Table.Summary.Cell index={0} />
+                        <Table.Summary.Cell index={1} />
+                        <Table.Summary.Cell index={2} />
+                        <Table.Summary.Cell index={3} />
+                        <Table.Summary.Cell index={4} align="right"><strong>{thisMonthInvoicedData.reduce((s, c) => s + (c.barrels || 0), 0)}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={5} />
+                        <Table.Summary.Cell index={6} align="right"><strong>{fmt(thisMonthInvoicedData.reduce((s, c) => s + (c.quantity || 0), 0))}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={7} />
+                        <Table.Summary.Cell index={8} />
+                        <Table.Summary.Cell index={9} align="right"><strong>{fmt(thisMonthInvoicedData.reduce((s, c) => s + (c.invoice_amount || 0), 0))}</strong></Table.Summary.Cell>
+                        <Table.Summary.Cell index={10} />
+                        <Table.Summary.Cell index={11} />
+                      </Table.Summary.Row>
+                    </Table.Summary>
+                  )} />
               </>
             )
           },
@@ -943,7 +1072,37 @@ export default function Reports() {
                   size="small" loading={loading}
                   scroll={{ x: 'max-content' }}
                   pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
-                  rowClassName={(r) => r.is_overdue ? 'overdue-row' : ''} />
+                  rowClassName={(r) => r.is_overdue ? 'overdue-row' : ''}
+                  summary={() => {
+                    const totals = receivableData.reduce((acc, c) => {
+                      const b = getReceivableBreakdown(c)
+                      acc.di += b.deliveredInvoiced
+                      acc.du += b.deliveredUninvoiced
+                      acc.ui += b.undeliveredInvoiced
+                      acc.uu += b.undeliveredUninvoiced
+                      acc.up += b.undeliveredPaid
+                      return acc
+                    }, { di: 0, du: 0, ui: 0, uu: 0, up: 0 })
+                    return (
+                      <Table.Summary fixed>
+                        <Table.Summary.Row>
+                          <Table.Summary.Cell index={0} />
+                          <Table.Summary.Cell index={1} />
+                          <Table.Summary.Cell index={2} />
+                          <Table.Summary.Cell index={3} />
+                          <Table.Summary.Cell index={4} align="right"><strong>{receivableData.reduce((s, c) => s + (c.barrels || 0), 0)}</strong></Table.Summary.Cell>
+                          <Table.Summary.Cell index={5} />
+                          <Table.Summary.Cell index={6} align="right"><strong>{fmt(receivableData.reduce((s, c) => s + (c.quantity || 0), 0))}</strong></Table.Summary.Cell>
+                          <Table.Summary.Cell index={7} align="right"><strong>{fmt(totals.di)}</strong></Table.Summary.Cell>
+                          <Table.Summary.Cell index={8} align="right"><strong>{fmt(totals.du)}</strong></Table.Summary.Cell>
+                          <Table.Summary.Cell index={9} align="right"><strong>{fmt(totals.ui)}</strong></Table.Summary.Cell>
+                          <Table.Summary.Cell index={10} align="right"><strong>{fmt(totals.uu)}</strong></Table.Summary.Cell>
+                          <Table.Summary.Cell index={11} align="right"><strong>{fmt(totals.up)}</strong></Table.Summary.Cell>
+                          <Table.Summary.Cell index={12} />
+                        </Table.Summary.Row>
+                      </Table.Summary>
+                    )
+                  }} />
               </>
             )
           },
@@ -968,10 +1127,10 @@ export default function Reports() {
                   ]}
                   dataSource={productStatsData} rowKey="key" size="small" loading={loading}
                   pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
-                  summary={(pageData) => {
-                    const barrels = pageData.reduce((s, r: any) => s + (r.barrels || 0), 0)
-                    const qty = pageData.reduce((s, r: any) => s + (r.quantity || 0), 0)
-                    const inv = pageData.reduce((s, r: any) => s + (r.invoice_amount || 0), 0)
+                  summary={() => {
+                    const barrels = productStatsData.reduce((s, r: any) => s + (r.barrels || 0), 0)
+                    const qty = productStatsData.reduce((s, r: any) => s + (r.quantity || 0), 0)
+                    const inv = productStatsData.reduce((s, r: any) => s + (r.invoice_amount || 0), 0)
                     return (
                       <Table.Summary fixed>
                         <Table.Summary.Row>
@@ -1010,10 +1169,10 @@ export default function Reports() {
                   ]}
                   dataSource={customerStatsData} rowKey="key" size="small" loading={loading}
                   pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
-                  summary={(pageData) => {
-                    const barrels = pageData.reduce((s, r: any) => s + (r.barrels || 0), 0)
-                    const qty = pageData.reduce((s, r: any) => s + (r.quantity || 0), 0)
-                    const inv = pageData.reduce((s, r: any) => s + (r.invoice_amount || 0), 0)
+                  summary={() => {
+                    const barrels = customerStatsData.reduce((s, r: any) => s + (r.barrels || 0), 0)
+                    const qty = customerStatsData.reduce((s, r: any) => s + (r.quantity || 0), 0)
+                    const inv = customerStatsData.reduce((s, r: any) => s + (r.invoice_amount || 0), 0)
                     return (
                       <Table.Summary fixed>
                         <Table.Summary.Row>

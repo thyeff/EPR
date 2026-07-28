@@ -861,13 +861,15 @@ export function getContracts(filter: ContractFilter): Contract[] {
     params.is_completed = filter.is_completed
   }
   if (filter.status === 'undelivered') {
-    sql += " AND c.actual_delivery_date IS NULL OR c.actual_delivery_date = ''"
+    sql += " AND (c.actual_delivery_date IS NULL OR c.actual_delivery_date = '')"
   } else if (filter.status === 'delivered_uninvoiced') {
     sql += " AND (c.actual_delivery_date IS NOT NULL AND c.actual_delivery_date != '' AND (c.invoice_date IS NULL OR c.invoice_date = ''))"
   } else if (filter.status === 'invoiced_unpaid') {
     sql += " AND (c.invoice_date IS NOT NULL AND c.invoice_date != '' AND (c.payment_received_date IS NULL OR c.payment_received_date = ''))"
   } else if (filter.status === 'completed') {
     sql += ' AND c.is_completed = 1'
+  } else if (filter.status === 'uncompleted') {
+    sql += ' AND c.is_completed = 0'
   }
 
   sql += ' ORDER BY c.contract_date DESC, c.id DESC'

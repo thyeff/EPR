@@ -25,8 +25,8 @@ export default function Contracts() {
   const [products, setProducts] = useState<Product[]>([])
   const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
-  const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>([dayjs().startOf('month'), dayjs().endOf('month')])
+  const [statusFilter, setStatusFilter] = useState<string>('uncompleted')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [editing, setEditing] = useState<Contract | null>(null)
   const [form] = Form.useForm()
@@ -668,6 +668,7 @@ export default function Contracts() {
         <Select value={statusFilter} onChange={setStatusFilter} style={{ width: 150 }}
           options={[
             { label: '全部', value: 'all' },
+            { label: '未完成', value: 'uncompleted' },
             { label: '未发货', value: 'undelivered' },
             { label: '已发货未开票', value: 'delivered_uninvoiced' },
             { label: '已开票未收款', value: 'invoiced_unpaid' },
