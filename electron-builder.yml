@@ -4,7 +4,10 @@ directories:
   buildResources: build
   output: e:/D01/1/EPR_build_output
 npmRebuild: false
-afterPack: build/afterPack.js
+# 注意：不要再用 afterPack 钩子往 appOutDir 写 portable.tag
+# nsis 与 portable 共用同一个 win-unpacked，标记会被打进安装包 → 安装版被误判为便携版
+# → 数据库落到安装目录 → 重装时被清空（2026-09-22 数据全丢事故的根因）
+# 便携判定已改为读取 electron-builder 注入的 PORTABLE_EXECUTABLE_DIR 环境变量
 asar: true
 asarUnpack:
   - "**/*.node"

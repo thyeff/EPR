@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3'
 import { app } from 'electron'
-import { join, dirname } from 'path'
+import { join } from 'path'
 import { existsSync, mkdirSync, copyFileSync, renameSync, unlinkSync } from 'fs'
 import type {
   Company, Customer, Product, Contract, PaymentRecord, ContractFilter,
@@ -16,16 +16,18 @@ let dbPath: string
 const DB_VERSION = 14
 
 export function initDatabase(): void {
-  // 便携版检测：EXE 同级目录存在 portable.tag 文件则为便携模式
-  const exeDir = dirname(app.getPath('exe'))
-  const portableTag = join(exeDir, 'portable.tag')
-  const isPortable = existsSync(portableTag)
-
-  if (isPortable) {
-    // 便携版：数据存储在 EXE 同级 data 目录，跟随便携版一起移动
-    dataDir = join(exeDir, 'data')
+  // 便携版检测：electron-builder 的便携版启动器会注入 PORTABLE_EXECUTABLE_DIR（= 便携 exe 所在目录）
+  //
+  // 注意：绝不要再用「exe 同级存在 portable.tag 标记文件」来判定便携模式。
+  // 该标记由 afterPack 钩子写进 appOutDir，而 nsis / portable 两个目标共用同一个 win-unpacked，
+  // 标记会被一并打进【安装包】，导致安装版也被判成便携版、把数据库放进安装目录，
+  // 用户重装（或卸载重装）时整个 data 目录被清空 —— 2026-09-22 已发生过一次数据全丢事故。
+  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR
+  if (portableDir) {
+    // 便携版：数据存在便携 exe 同级的 data 目录，跟随便携包一起移动
+    dataDir = join(portableDir, 'data')
   } else {
-    // 安装版：数据存储在系统 userData 目录，更新版本不丢失
+    // 安装版：数据存在系统 userData 目录（%APPDATA%\<app>），与安装目录解耦，重装/升级都不丢
     dataDir = join(app.getPath('userData'), 'data')
   }
 
