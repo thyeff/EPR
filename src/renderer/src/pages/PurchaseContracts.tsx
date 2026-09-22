@@ -38,13 +38,18 @@ export default function PurchaseContracts() {
   const [form] = Form.useForm()
   const { selectedRowKeys, toggleRow, clearSelection, isSelected } = useRowSelection()
 
-  const load = () => {
+  const load = async () => {
     if (!currentCompany) return
     setLoading(true)
-    window.api.getPurchases(currentCompany.id).then(d => {
+    try {
+      const d = await window.api.getPurchases(currentCompany.id)
       setData(d)
+    } catch (e) {
+      console.error('采购登记加载失败:', e)
+      message.error('数据加载失败: ' + String(e))
+    } finally {
       setLoading(false)
-    })
+    }
   }
 
   useEffect(() => {
@@ -70,9 +75,11 @@ export default function PurchaseContracts() {
     }
     if (keyword) {
       const k = keyword.toLowerCase()
-      if (!(p.purchase_no || '').toLowerCase().includes(k) ||
-          !(p.supplier_name || '').toLowerCase().includes(k) ||
-          !(p.product_name || '').toLowerCase().includes(k)) return false
+      // 任一字段命中即可（原为 !A||!B||!C，导致必须三个字段同时包含关键字才显示）
+      const hit = (p.purchase_no || '').toLowerCase().includes(k) ||
+        (p.supplier_name || '').toLowerCase().includes(k) ||
+        (p.product_name || '').toLowerCase().includes(k)
+      if (!hit) return false
     }
     return true
   })
@@ -186,19 +193,31 @@ export default function PurchaseContracts() {
   }
 
   const handleSubmit = async () => {
-    const values = await form.validateFields()
+    let values: any
+    try {
+      values = await form.validateFields()
+    } catch {
+      return // 校验未通过，antd 已在对应字段上给出提示
+    }
     // 日期格式转换
     values.purchase_date = values.purchase_date ? dayjs(values.purchase_date).format('YYYY-MM-DD') : null
     // 需求日期保存为 YYYY-MM
     values.requested_date = values.requested_date ? dayjs(values.requested_date).format('YYYY-MM') : null
     values.company_id = currentCompany!.id
 
-    if (editing) {
-      await window.api.updatePurchase(editing.id, values)
-      message.success('修改成功')
-    } else {
-      await window.api.addPurchase(values)
-      message.success('添加成功')
+    try {
+      if (editing) {
+        await window.api.updatePurchase(editing.id, values)
+        message.success('修改成功')
+      } else {
+        await window.api.addPurchase(values)
+        message.success('添加成功')
+      }
+    } catch (e) {
+      // 原来这里不捕获异常，保存失败时界面毫无反馈，只会一直转圈
+      console.error('采购合同保存失败:', e)
+      message.error('保存失败: ' + String(e))
+      return
     }
     setModalOpen(false)
     load()
@@ -384,8 +403,14 @@ export default function PurchaseContracts() {
           </Row>
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item name="supplier_id" label="供应商" rules={[{ required: true, message: '请选择供应商' }]}>
+              <Form.Item name="supplier_id" label="供应商"
+                rules={[{ required: true, message: suppliers.length === 0
+                  ? '当前公司还没有供应商，请先到「供应商管理」新增'
+                  : '请选择供应商' }]}>
                 <Select showSearch optionFilterProp="label" placeholder="选择供应商"
+                  notFoundContent={suppliers.length === 0
+                    ? <span style={{ fontSize: 12 }}>暂无供应商，请先到「供应商管理」新增</span>
+                    : undefined}
                   options={suppliers.map(s => ({ label: s.name, value: s.id }))}
                   onChange={handleSupplierChange} />
               </Form.Item>

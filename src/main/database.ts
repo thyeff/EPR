@@ -863,9 +863,11 @@ export function getContracts(filter: ContractFilter): Contract[] {
   if (filter.status === 'undelivered') {
     sql += " AND (c.actual_delivery_date IS NULL OR c.actual_delivery_date = '')"
   } else if (filter.status === 'delivered_uninvoiced') {
-    sql += " AND (c.actual_delivery_date IS NOT NULL AND c.actual_delivery_date != '' AND (c.invoice_date IS NULL OR c.invoice_date = ''))"
+    sql += " AND (c.actual_delivery_date IS NOT NULL AND c.actual_delivery_date != '')"
+    sql += " AND NOT EXISTS (SELECT 1 FROM sales_invoice_records sir WHERE sir.contract_id = c.id)"
   } else if (filter.status === 'invoiced_unpaid') {
-    sql += " AND (c.invoice_date IS NOT NULL AND c.invoice_date != '' AND (c.payment_received_date IS NULL OR c.payment_received_date = ''))"
+    sql += " AND EXISTS (SELECT 1 FROM sales_invoice_records sir WHERE sir.contract_id = c.id)"
+    sql += " AND (c.payment_received_date IS NULL OR c.payment_received_date = '')"
   } else if (filter.status === 'completed') {
     sql += ' AND c.is_completed = 1'
   } else if (filter.status === 'uncompleted') {
@@ -873,7 +875,37 @@ export function getContracts(filter: ContractFilter): Contract[] {
   }
 
   sql += ' ORDER BY c.contract_date DESC, c.id DESC'
-  return db.prepare(sql).all(params) as Contract[]
+  const list = db.prepare(sql).all(params) as Contract[]
+  // 用批次开票记录覆盖冗余字段，避免历史数据中 contract 表字段与 records 不一致
+  if (list.length > 0) {
+    const ids = list.map(c => c.id)
+    const placeholders = ids.map(() => '?').join(',')
+    const aggs: any[] = db.prepare(`SELECT contract_id, COUNT(*) as cnt,
+      COALESCE(SUM(invoice_amount),0) as total_amt,
+      MIN(CASE WHEN invoice_date IS NOT NULL AND invoice_date != '' THEN invoice_date END) as first_date
+    FROM sales_invoice_records WHERE contract_id IN (${placeholders}) GROUP BY contract_id`).all(...ids)
+    const aggsMap = new Map(aggs.map(a => [a.contract_id, a]))
+    const noMap: any[] = db.prepare(`SELECT sr.contract_id, sr.invoice_number
+      FROM sales_invoice_records sr
+      INNER JOIN (
+        SELECT contract_id, MIN(invoice_date) as md FROM sales_invoice_records
+        WHERE contract_id IN (${placeholders}) AND invoice_date IS NOT NULL AND invoice_date != ''
+        GROUP BY contract_id
+      ) x ON sr.contract_id = x.contract_id AND sr.invoice_date = x.md
+      WHERE sr.contract_id IN (${placeholders})`).all(...ids, ...ids)
+    const noMapByContract = new Map(noMap.map(n => [n.contract_id, n.invoice_number]))
+    list.forEach(c => {
+      const agg = aggsMap.get(c.id)
+      if (agg && agg.cnt > 0) {
+        if (!c.invoice_date) c.invoice_date = agg.first_date
+        if (!c.invoice_amount) c.invoice_amount = agg.total_amt
+      }
+      if (!c.invoice_number && noMapByContract.has(c.id)) {
+        c.invoice_number = noMapByContract.get(c.id)
+      }
+    })
+  }
+  return list
 }
 
 export function getContractById(id: number): Contract | undefined {
@@ -920,14 +952,26 @@ export function updateContract(id: number, data: Partial<Contract>): void {
     'discount_rate',
     'notes', 'contact_person', 'phone'
   ]
-  // 受保护字段：由下游单据（发货/收款）维护，禁止合同编辑覆盖
-  const protectedFields = new Set(['actual_delivery_date', 'arrival_date', 'payment_received_date', 'payment_status'])
+  // 受保护字段：
+  // - actual_delivery_date / arrival_date: 由发货登记维护
+  // - payment_received_date / payment_status: 由收款登记维护
+  // - invoice_date / invoice_number / invoice_amount: 由 sales_invoice_records 多批次开票同步
+  const protectedFields = new Set([
+    'actual_delivery_date', 'arrival_date', 'payment_received_date', 'payment_status',
+    'invoice_date', 'invoice_number', 'invoice_amount'
+  ])
   const fields = allCols.filter(f => (data as any)[f] !== undefined && !protectedFields.has(f))
-  if (fields.length === 0) return
+  if (fields.length === 0) {
+    // 即使没有要更新的业务字段，也需同步开票汇总（避免标记完成时列表显示异常）
+    syncContractInvoice(id)
+    return
+  }
   const sets = fields.map(f => `${f} = @${f}`).join(', ')
   const params: any = { id }
   fields.forEach(f => { params[f] = (data as any)[f] })
   db.prepare(`UPDATE contracts SET ${sets} WHERE id = @id`).run(params)
+  // 保存后重新同步批次开票汇总，确保合同表的开票字段与 sales_invoice_records 一致
+  syncContractInvoice(id)
 }
 
 export function deleteContract(id: number): void {
@@ -1499,7 +1543,38 @@ export function getPurchases(companyId: number, filter?: { status?: string; keyw
     params.push(kw, kw, kw)
   }
   sql += ' ORDER BY pu.purchase_date DESC, pu.id DESC'
-  return db.prepare(sql).all(...params) as Purchase[]
+  const list = db.prepare(sql).all(...params) as Purchase[]
+  // 用收票批次记录覆盖冗余字段，防止历史数据不一致
+  if (list.length > 0) {
+    const ids = list.map(p => p.id)
+    const placeholders = ids.map(() => '?').join(',')
+    const aggs: any[] = db.prepare(`SELECT purchase_id, COUNT(*) as cnt,
+      COALESCE(SUM(invoice_amount),0) as total_amt,
+      MIN(CASE WHEN invoice_date IS NOT NULL AND invoice_date != '' THEN invoice_date END) as first_date
+    FROM purchase_invoices WHERE purchase_id IN (${placeholders}) GROUP BY purchase_id`).all(...ids)
+    const aggsMap = new Map(aggs.map(a => [a.purchase_id, a]))
+    const noMap: any[] = db.prepare(`SELECT sr.purchase_id, sr.invoice_number
+      FROM purchase_invoices sr
+      INNER JOIN (
+        SELECT purchase_id, MIN(invoice_date) as md FROM purchase_invoices
+        WHERE purchase_id IN (${placeholders}) AND invoice_date IS NOT NULL AND invoice_date != ''
+        GROUP BY purchase_id
+      ) x ON sr.purchase_id = x.purchase_id AND sr.invoice_date = x.md
+      WHERE sr.purchase_id IN (${placeholders})`).all(...ids, ...ids)
+    const noMapByPurchase = new Map(noMap.map(n => [n.purchase_id, n.invoice_number]))
+    list.forEach(p => {
+      const agg = aggsMap.get(p.id)
+      if (agg && agg.cnt > 0) {
+        if (!p.invoice_date) p.invoice_date = agg.first_date
+        if (!p.invoice_amount) p.invoice_amount = agg.total_amt
+        if (!p.invoice_received) p.invoice_received = 1
+      }
+      if (!p.invoice_no && noMapByPurchase.has(p.id)) {
+        p.invoice_no = noMapByPurchase.get(p.id)
+      }
+    })
+  }
+  return list
 }
 
 export function getPurchaseById(id: number): Purchase | undefined {
@@ -1536,12 +1611,24 @@ export function updatePurchase(id: number, data: Partial<Purchase>): void {
     'invoice_received', 'invoice_no', 'invoice_amount', 'invoice_date', 'payment_method',
     'settlement_method', 'is_completed', 'contact_person', 'contact_phone',
     'note']
-  const fields = allCols.filter(f => (data as any)[f] !== undefined)
-  if (fields.length === 0) return
+  // 受保护字段：由入库/收票单据同步维护，禁止合同编辑页面覆盖
+  const protectedFields = new Set([
+    'actual_arrival_date', 'received_quantity', 'qc_result', 'receiver', 'status',
+    'invoice_received', 'invoice_no', 'invoice_amount', 'invoice_date'
+  ])
+  const fields = allCols.filter(f => (data as any)[f] !== undefined && !protectedFields.has(f))
+  if (fields.length === 0) {
+    syncPurchaseInvoice(id)
+    syncPurchaseReceipt(id)
+    return
+  }
   const sets = fields.map(f => `${f} = @${f}`).join(', ')
   const params: any = { id }
   fields.forEach(f => { params[f] = (data as any)[f] })
   db.prepare(`UPDATE purchases SET ${sets} WHERE id = @id`).run(params)
+  // 保存后重新同步入库状态与收票汇总
+  syncPurchaseInvoice(id)
+  syncPurchaseReceipt(id)
 }
 
 // 采购入库：更新采购单状态 + 写入库存 + 记录流水
@@ -1564,13 +1651,12 @@ export function purchaseInbound(id: number, receivedQty: number, arrivalDate: st
   tx()
 }
 
+// 删除采购单：与销售 deleteContract 行为一致——不做状态限制，连同全部子单据级联删除
 export function deletePurchase(id: number): void {
-  const purchase = getPurchaseById(id)
-  if (!purchase) return
-  if (purchase.status === 'completed' || purchase.status === 'partial') {
-    throw new Error('已入库的采购单无法删除，请先退货')
-  }
   const tx = db.transaction(() => {
+    // 所有子表都要清理，否则外键约束会阻止删除
+    db.prepare('DELETE FROM purchase_receipt_records WHERE purchase_id = ?').run(id)
+    db.prepare('DELETE FROM purchase_invoices WHERE purchase_id = ?').run(id)
     db.prepare('DELETE FROM purchase_payments WHERE purchase_id = ?').run(id)
     db.prepare('DELETE FROM purchase_returns WHERE purchase_id = ?').run(id)
     db.prepare('DELETE FROM purchases WHERE id = ?').run(id)
@@ -1806,8 +1892,10 @@ export function deletePurchaseInvoice(id: number): void {
 // 同步采购单累计开票信息
 function syncPurchaseInvoice(purchaseId: number): void {
   const row = db.prepare('SELECT COUNT(*) as cnt, COALESCE(SUM(invoice_amount),0) as total FROM purchase_invoices WHERE purchase_id = ?').get(purchaseId) as { cnt: number, total: number }
+  const first = db.prepare('SELECT invoice_date, invoice_number FROM purchase_invoices WHERE purchase_id = ? ORDER BY invoice_date ASC, id ASC LIMIT 1').get(purchaseId) as any
   const invoiceReceived = row.cnt > 0 ? 1 : 0
-  db.prepare('UPDATE purchases SET invoice_received = ?, invoice_amount = ? WHERE id = ?').run(invoiceReceived, row.total, purchaseId)
+  db.prepare('UPDATE purchases SET invoice_received = ?, invoice_amount = ?, invoice_date = ?, invoice_no = ? WHERE id = ?')
+    .run(invoiceReceived, row.total, first ? first.invoice_date : null, first ? first.invoice_number : null, purchaseId)
 }
 
 // 同步采购单累计收货数量与状态

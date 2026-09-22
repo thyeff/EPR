@@ -18,7 +18,7 @@ import {
   getDeliveryRecords, getAllDeliveryRecords, addDeliveryRecord, updateDeliveryRecord, deleteDeliveryRecord,
   syncAllContractsDeliveryStatus,
   getPurchaseReceiptRecords, addPurchaseReceiptRecord, updatePurchaseReceiptRecord, deletePurchaseReceiptRecord,
-  getAllPurchasePayments, getAllPurchaseReceiptRecords, getAllPurchaseInvoices,
+  getAllPurchasePayments, getAllPurchaseReceiptRecords, getAllPurchaseInvoices, getPurchaseInvoices,
   addPurchaseInvoice, updatePurchaseInvoice, deletePurchaseInvoice,
   getAllSalesInvoiceRecords, getSalesInvoicesByContract, addSalesInvoice, updateSalesInvoice, deleteSalesInvoice
 } from './database'
@@ -38,7 +38,9 @@ function createWindow(): void {
     title: '化工贸易应收管理系统',
     icon: join(__dirname, '../../build/icon.ico'),
     show: false,
-    backgroundColor: '#f5f5f5',
+    frame: false,
+    transparent: true,
+    roundedCorners: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -46,6 +48,10 @@ function createWindow(): void {
       nodeIntegration: false
     }
   })
+
+  // 自绘标题栏：窗口控制 + 最大化状态同步
+  mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximized', true))
+  mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window:maximized', false))
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
@@ -74,6 +80,14 @@ app.on('window-all-closed', () => {
 })
 
 function registerIpcHandlers(): void {
+  // 窗口控制（自绘标题栏）
+  ipcMain.on('window:minimize', () => mainWindow?.minimize())
+  ipcMain.on('window:toggleMaximize', () => {
+    if (mainWindow?.isMaximized()) mainWindow.unmaximize()
+    else mainWindow?.maximize()
+  })
+  ipcMain.on('window:close', () => mainWindow?.close())
+
   // 公司
   ipcMain.handle('db:getCompanies', () => getCompanies())
 
