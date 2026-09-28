@@ -103,6 +103,23 @@ export default function PurchaseContracts() {
 
     const quantity = Number(updates.quantity ?? all.quantity ?? 0)
 
+    // 【新增】输入单价 → 自动算出产品金额（原来只支持「产品金额 → 反推单价」单向）
+    // 同时做单价互锁：改元/公斤自动算元/桶，改元/桶自动算元/公斤（与销售合同登记一致）
+    if (changed.unit_price !== undefined || changed.unit_price_per_barrel !== undefined) {
+      if (changed.unit_price !== undefined && netWeight > 0) {
+        updates.unit_price_per_barrel = (Number(changed.unit_price || 0) * netWeight).toFixed(2)
+      } else if (changed.unit_price_per_barrel !== undefined && netWeight > 0) {
+        updates.unit_price = (Number(changed.unit_price_per_barrel || 0) / netWeight).toFixed(4)
+      }
+      const pk = Number(updates.unit_price ?? all.unit_price ?? 0)
+      const pb = Number(updates.unit_price_per_barrel ?? all.unit_price_per_barrel ?? 0)
+      const supplyUnit = all.supply_unit || 'kg'
+      const amt = supplyUnit === 'barrel'
+        ? (pb > 0 ? barrels * pb : quantity * pk)
+        : quantity * pk
+      updates.product_amount = amt.toFixed(2)
+    }
+
     // 产品金额变化 → 推算单价（元/公斤、元/桶）
     if (changed.product_amount !== undefined) {
       const productAmount = Number(changed.product_amount || 0)
@@ -116,9 +133,11 @@ export default function PurchaseContracts() {
     }
 
     // 合同款总额 = 产品金额 + 关税 + 消费税 + 增值税（可手动覆盖）
-    if (changed.product_amount !== undefined || changed.import_tariff !== undefined ||
+    if (changed.product_amount !== undefined || changed.unit_price !== undefined ||
+        changed.unit_price_per_barrel !== undefined ||
+        changed.import_tariff !== undefined ||
         changed.import_consumption_tax !== undefined || changed.import_vat !== undefined) {
-      const productAmount = Number(changed.product_amount ?? all.product_amount ?? 0)
+      const productAmount = Number(updates.product_amount ?? changed.product_amount ?? all.product_amount ?? 0)
       const tariff = Number(changed.import_tariff ?? all.import_tariff ?? 0)
       const consumptionTax = Number(changed.import_consumption_tax ?? all.import_consumption_tax ?? 0)
       const vat = Number(changed.import_vat ?? all.import_vat ?? 0)
@@ -431,7 +450,7 @@ export default function PurchaseContracts() {
             </Col>
             <Col span={6}>
               <Form.Item name="net_weight_per_barrel" label="每桶净重">
-                <InputNumber style={{ width: '100%' }} min={0} precision={2} />
+                <InputNumber style={{ width: '100%' }} min={0} precision={3} />
               </Form.Item>
             </Col>
             <Col span={6}>

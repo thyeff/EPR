@@ -11,6 +11,7 @@ import {
 } from '@ant-design/icons'
 import { useCompany } from '../App'
 import { useRowSelection, BatchDeleteBar } from '../components/RowSelection'
+import { withSorters } from '../components/tableSort'
 import { Purchase, Supplier } from '@shared/types'
 import dayjs from 'dayjs'
 
@@ -42,7 +43,12 @@ export default function PurchaseReports() {
   const [activeTab, setActiveTab] = useState(initialTab)
 
   const [keyword, setKeyword] = useState('')
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
+  // 日期默认当月（1号~月末）
+  const currentMonthRange = useMemo<[dayjs.Dayjs, dayjs.Dayjs]>(() => {
+    const now = dayjs()
+    return [now.startOf('month'), now.endOf('month')]
+  }, [])
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(currentMonthRange)
   const [supplierId, setSupplierId] = useState<number | undefined>(undefined)
 
   const load = async () => {
@@ -126,6 +132,18 @@ export default function PurchaseReports() {
     return map
   }, [allReceipts])
 
+  // 【新增】收货日期：关联「收货登记」——取该采购单已登记收货记录中最晚的一条收货日期
+  // （与同表「已收(kg)」取数口径一致，同源 allReceipts，收货登记后此处即时更新）
+  const receiptDateByContract = useMemo(() => {
+    const map: Record<number, string> = {}
+    allReceipts.forEach((r: any) => {
+      const d = r.receipt_date || ''
+      if (!d) return
+      if (!map[r.purchase_id] || d > map[r.purchase_id]) map[r.purchase_id] = d
+    })
+    return map
+  }, [allReceipts])
+
   const paymentTotalByContract = useMemo(() => {
     const map: Record<number, number> = {}
     allPayments.forEach((p: any) => { map[p.purchase_id] = (map[p.purchase_id] || 0) + (p.amount || 0) })
@@ -150,7 +168,7 @@ export default function PurchaseReports() {
     received: summaryData.filter(p => receivedContractIds.has(p.id)).length
   }
 
-  const summaryColumns = [
+  const summaryColumns = withSorters([
     { key: 'idx', title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
     { key: 'purchase_no', title: '采购单号', dataIndex: 'purchase_no', width: 120 },
     { key: 'purchase_date', title: '签订日期', dataIndex: 'purchase_date', width: 100 },
@@ -166,37 +184,37 @@ export default function PurchaseReports() {
     { key: 'import_consumption_tax', title: '进口消费税', dataIndex: 'import_consumption_tax', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
     { key: 'import_vat', title: '进口增值税', dataIndex: 'import_vat', width: 110, align: 'right' as const, render: (v: number) => fmt(v) },
     { key: 'amount', title: '合同款总额（元）', dataIndex: 'amount', width: 130, align: 'right' as const, render: (v: number) => fmt(v) },
-    { key: 'paid', title: '已付款（元）', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => fmt(paymentTotalByContract[r.id] || 0) },
-    { key: 'unpaid', title: '未付款（元）', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { key: 'paid', title: '已付款（元）', width: 110, align: 'right' as const, sortValue: (r: Purchase) => paymentTotalByContract[r.id] || 0, render: (_: any, r: Purchase) => fmt(paymentTotalByContract[r.id] || 0) },
+    { key: 'unpaid', title: '未付款（元）', width: 110, align: 'right' as const, sortValue: (r: Purchase) => Math.max(0, (r.amount || 0) - (paymentTotalByContract[r.id] || 0)), render: (_: any, r: Purchase) => {
       const v = (r.amount || 0) - (paymentTotalByContract[r.id] || 0)
       return v > 0 ? <span style={{ color: '#fa8c16' }}>{fmt(v)}</span> : '-'
     } },
-    { key: 'received_qty', title: '已收(kg)', width: 100, align: 'right' as const, render: (_: any, r: Purchase) => fmt(receiptTotalByContract[r.id] || 0) },
-    { key: 'unreceived_qty', title: '未收(kg)', width: 100, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { key: 'received_qty', title: '已收(kg)', width: 100, align: 'right' as const, sortValue: (r: Purchase) => receiptTotalByContract[r.id] || 0, render: (_: any, r: Purchase) => fmt(receiptTotalByContract[r.id] || 0) },
+    { key: 'unreceived_qty', title: '未收(kg)', width: 100, align: 'right' as const, sortValue: (r: Purchase) => Math.max(0, (r.quantity || 0) - (receiptTotalByContract[r.id] || 0)), render: (_: any, r: Purchase) => {
       const v = (r.quantity || 0) - (receiptTotalByContract[r.id] || 0)
       return v > 0 ? fmt(v) : '-'
     } },
     { key: 'requested_date', title: '需求日期', dataIndex: 'requested_date', width: 100, render: fmt0 },
-    { key: 'expected_arrival_date', title: '预计到货', dataIndex: 'expected_arrival_date', width: 100, render: fmt0 },
-    { key: 'invoice_date', title: '收票日期', width: 100, render: (_: any, r: Purchase) => {
+    { key: 'receipt_date', title: '收货日期', width: 100, sortValue: (r: Purchase) => receiptDateByContract[r.id] || '', render: (_: any, r: Purchase) => fmt0(receiptDateByContract[r.id]) },
+    { key: 'invoice_date', title: '收票日期', width: 100, sortValue: (r: Purchase) => { const inv = allInvoices.filter((i: any) => i.purchase_id === r.id); return inv.length ? inv[inv.length - 1].invoice_date || '' : '' }, render: (_: any, r: Purchase) => {
       const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
       return inv.length ? inv[inv.length - 1].invoice_date || '-' : '-'
     } },
-    { key: 'invoice_number', title: '发票号', width: 160, render: (_: any, r: Purchase) => {
+    { key: 'invoice_number', title: '发票号', width: 160, sortValue: (r: Purchase) => { const inv = allInvoices.filter((i: any) => i.purchase_id === r.id); return inv.length ? inv[inv.length - 1].invoice_number || '' : '' }, render: (_: any, r: Purchase) => {
       const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
       return inv.length ? inv[inv.length - 1].invoice_number || '-' : '-'
     } },
-    { key: 'invoice_amount', title: '收票金额（元）', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { key: 'invoice_amount', title: '收票金额（元）', width: 110, align: 'right' as const, sortValue: (r: Purchase) => allInvoices.filter((i: any) => i.purchase_id === r.id).reduce((s: number, i: any) => s + (i.invoice_amount || 0), 0), render: (_: any, r: Purchase) => {
       const amt = allInvoices.filter((i: any) => i.purchase_id === r.id).reduce((s: number, i: any) => s + (i.invoice_amount || 0), 0)
       return amt > 0 ? fmt(amt) : '-'
     } },
     { key: 'settlement_method', title: '结算方式', dataIndex: 'settlement_method', width: 100, render: fmt0 },
-    { key: 'status', title: '状态', width: 90, render: (_: any, r: Purchase) => {
+    { key: 'status', title: '状态', width: 90, sortValue: (r: Purchase) => (STATUS_MAP[r.status] || {}).text || r.status || '', render: (_: any, r: Purchase) => {
       const s = STATUS_MAP[r.status] || { text: r.status || '-', color: 'default' }
       return <Tag color={s.color}>{s.text}</Tag>
     } },
     { key: 'note', title: '备注', dataIndex: 'note', width: 150, ellipsis: true, render: fmt0 }
-  ]
+  ])
 
   // 列显示控制
   const [summaryHiddenCols, setSummaryHiddenCols] = useState<Set<string>>(new Set(['unit_price', 'unit_price_per_barrel', 'product_amount', 'import_tariff', 'import_consumption_tax', 'import_vat']))
@@ -219,7 +237,7 @@ export default function PurchaseReports() {
       { key: 'received_qty', label: '已收(kg)' }, { key: 'unreceived_qty', label: '未收(kg)' },
     ]},
     { group: '收货信息', items: [
-      { key: 'requested_date', label: '需求日期' }, { key: 'expected_arrival_date', label: '预计到货' },
+      { key: 'requested_date', label: '需求日期' }, { key: 'receipt_date', label: '收货日期' },
     ]},
     { group: '收票信息', items: [
       { key: 'invoice_date', label: '收票日期' }, { key: 'invoice_number', label: '发票号' },
@@ -283,21 +301,21 @@ export default function PurchaseReports() {
     return list
   }, [allPayments, keyword, dateRange, supplierId, purchases])
 
-  const paymentStatColumns = [
+  const paymentStatColumns = withSorters([
     { title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
-    { title: '签订日期', width: 100, render: (_: any, r: any) => {
+    { title: '签订日期', width: 100, sortValue: (r: any) => purchaseMap[r.purchase_id]?.purchase_date || '', render: (_: any, r: any) => {
       const pu = purchaseMap[r.purchase_id]
       return fmt0(pu?.purchase_date)
     } },
-    { title: '供应商', width: 160, render: (_: any, r: any) => r.supplier_name || '-' },
-    { title: '品名', width: 120, render: (_: any, r: any) => r.product_name || '-' },
-    { title: '已付款(电汇)（元）', width: 120, align: 'right' as const, render: (_: any, r: any) =>
+    { title: '供应商', width: 160, sortValue: (r: any) => r.supplier_name || '', render: (_: any, r: any) => r.supplier_name || '-' },
+    { title: '品名', width: 120, sortValue: (r: any) => r.product_name || '', render: (_: any, r: any) => r.product_name || '-' },
+    { title: '已付款(电汇)（元）', width: 120, align: 'right' as const, sortValue: (r: any) => (r.payment_method === '电汇' ? r.amount || 0 : 0), render: (_: any, r: any) =>
       r.payment_method === '电汇' ? fmt(r.amount) : '-' },
-    { title: '已付款(承兑)（元）', width: 120, align: 'right' as const, render: (_: any, r: any) =>
+    { title: '已付款(承兑)（元）', width: 120, align: 'right' as const, sortValue: (r: any) => (r.payment_method === '承兑' ? r.amount || 0 : 0), render: (_: any, r: any) =>
       r.payment_method === '承兑' ? fmt(r.amount) : '-' },
     { title: '付款时间', dataIndex: 'payment_date', width: 100, render: fmt0 },
     { title: '备注', dataIndex: 'note', width: 200, ellipsis: true, render: fmt0 }
-  ]
+  ])
 
   // ========== Tab 3: 未收未开票（按合同数量-已收数量 计算未收部分金额）==========
   const unreceivedUninvoicedData = useMemo(() => {
@@ -358,7 +376,7 @@ export default function PurchaseReports() {
     })
   }, [baseFiltered, allInvoices])
 
-  const baseCols = [
+  const baseCols = withSorters([
     { title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
     { title: '签订日期', dataIndex: 'purchase_date', width: 100 },
     { title: '供应商', dataIndex: 'supplier_name', width: 160 },
@@ -366,7 +384,7 @@ export default function PurchaseReports() {
     { title: '桶数', dataIndex: 'barrels', width: 70, align: 'right' as const },
     { title: '净重/桶', dataIndex: 'net_weight_per_barrel', width: 90, align: 'right' as const },
     { title: '数量(kg)', dataIndex: 'quantity', width: 90, align: 'right' as const, render: (v: number) => v?.toFixed(2) }
-  ]
+  ])
 
   // ========== Tab 6: 应付账款明细 ==========
   const payableData = useMemo(() => {
@@ -418,30 +436,30 @@ export default function PurchaseReports() {
     return { receivedInvoiced, receivedUninvoiced, unreceivedInvoiced, unreceivedUninvoiced, unreceivedPaid }
   }, [receiptTotalByContract, allInvoices, paymentTotalByContract])
 
-  const payableColumns = [
+  const payableColumns = withSorters([
     ...baseCols,
-    { title: '已收货已收票（元）', width: 120, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { title: '已收货已收票（元）', width: 120, align: 'right' as const, sortValue: (r: Purchase) => getPayableBreakdown(r).receivedInvoiced, render: (_: any, r: Purchase) => {
       const v = getPayableBreakdown(r).receivedInvoiced
       return v > 0.01 ? fmt(v) : '-'
     } },
-    { title: '已收货未收票（元）', width: 120, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { title: '已收货未收票（元）', width: 120, align: 'right' as const, sortValue: (r: Purchase) => getPayableBreakdown(r).receivedUninvoiced, render: (_: any, r: Purchase) => {
       const v = getPayableBreakdown(r).receivedUninvoiced
       return v > 0.01 ? fmt(v) : '-'
     } },
-    { title: '未收货已收票（元）', width: 120, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { title: '未收货已收票（元）', width: 120, align: 'right' as const, sortValue: (r: Purchase) => getPayableBreakdown(r).unreceivedInvoiced, render: (_: any, r: Purchase) => {
       const v = getPayableBreakdown(r).unreceivedInvoiced
       return v > 0.01 ? fmt(v) : '-'
     } },
-    { title: '未收货未收票（元）', width: 120, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { title: '未收货未收票（元）', width: 120, align: 'right' as const, sortValue: (r: Purchase) => getPayableBreakdown(r).unreceivedUninvoiced, render: (_: any, r: Purchase) => {
       const v = getPayableBreakdown(r).unreceivedUninvoiced
       return v > 0.01 ? fmt(v) : '-'
     } },
-    { title: '未收货已付款（元）', width: 120, align: 'right' as const, render: (_: any, r: Purchase) => {
+    { title: '未收货已付款（元）', width: 120, align: 'right' as const, sortValue: (r: Purchase) => getPayableBreakdown(r).unreceivedPaid, render: (_: any, r: Purchase) => {
       const v = getPayableBreakdown(r).unreceivedPaid
       return v > 0.01 ? <span style={{ color: '#cf1322' }}>{fmt(v)}</span> : '-'
     } },
     { title: '结算方式', dataIndex: 'settlement_method', width: 110, render: fmt0 }
-  ]
+  ])
 
   // ========== Tab 7: 按产品统计（基于收票） ==========
   const productStatsData = useMemo(() => {
@@ -714,17 +732,17 @@ export default function PurchaseReports() {
     </Row>
   )
 
-  const amountColumns = (label: string, field: string, barrelsField?: string, quantityField?: string) => [
+  const amountColumns = (label: string, field: string, barrelsField?: string, quantityField?: string) => withSorters([
     { title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
     { title: '签订日期', dataIndex: 'purchase_date', width: 100 },
     { title: '供应商', dataIndex: 'supplier_name', width: 160 },
     { title: '品名', dataIndex: 'product_name', width: 120 },
-    { title: '桶数', width: 70, align: 'right' as const, render: (_: any, r: any) => barrelsField ? r[barrelsField] ?? '-' : r.barrels ?? '-' },
+    { title: '桶数', width: 70, align: 'right' as const, sortValue: (r: any) => (barrelsField ? r[barrelsField] : r.barrels) ?? 0, render: (_: any, r: any) => barrelsField ? r[barrelsField] ?? '-' : r.barrels ?? '-' },
     { title: '净重/桶', dataIndex: 'net_weight_per_barrel', width: 90, align: 'right' as const },
-    { title: '数量(kg)', width: 90, align: 'right' as const, render: (_: any, r: any) => quantityField ? (r[quantityField] || 0).toFixed(2) : (r.quantity || 0).toFixed(2) },
-    { title: label, width: 120, align: 'right' as const, render: (_: any, r: any) => fmt(r[field]) },
+    { title: '数量(kg)', width: 90, align: 'right' as const, sortValue: (r: any) => quantityField ? (r[quantityField] || 0) : (r.quantity || 0), render: (_: any, r: any) => quantityField ? (r[quantityField] || 0).toFixed(2) : (r.quantity || 0).toFixed(2) },
+    { title: label, width: 120, align: 'right' as const, sortValue: (r: any) => r[field] || 0, render: (_: any, r: any) => fmt(r[field]) },
     { title: '备注', dataIndex: 'note', width: 200, ellipsis: true, render: fmt0 }
-  ]
+  ])
 
   const allTabItems = [
     {
@@ -914,21 +932,21 @@ export default function PurchaseReports() {
             { title: '合同总金额', value: thisMonthInvoicedData.reduce((s, c) => s + (c.amount || 0), 0), prefix: '¥', color: '#1677ff' },
             { title: '已付款数', value: thisMonthInvoicedData.filter(c => paidContractIds.has(c.id)).length, color: '#722ed1' }
           ]} />
-          <Table columns={[...baseCols,
-            { title: '收票日期', width: 100, render: (_: any, r: Purchase) => {
+          <Table columns={withSorters([...baseCols,
+            { title: '收票日期', width: 100, sortValue: (r: Purchase) => { const inv = allInvoices.filter((i: any) => i.purchase_id === r.id); return inv.length ? inv[inv.length - 1].invoice_date || '' : '' }, render: (_: any, r: Purchase) => {
               const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
               return inv.length ? inv[inv.length - 1].invoice_date || '-' : '-'
             } },
-            { title: '发票号', width: 160, render: (_: any, r: Purchase) => {
+            { title: '发票号', width: 160, sortValue: (r: Purchase) => { const inv = allInvoices.filter((i: any) => i.purchase_id === r.id); return inv.length ? inv[inv.length - 1].invoice_number || '' : '' }, render: (_: any, r: Purchase) => {
               const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
               return inv.length ? inv[inv.length - 1].invoice_number || '-' : '-'
             } },
-            { title: '收票金额（元）', width: 110, align: 'right' as const, render: (_: any, r: Purchase) => {
+            { title: '收票金额（元）', width: 110, align: 'right' as const, sortValue: (r: Purchase) => allInvoices.filter((i: any) => i.purchase_id === r.id).reduce((s: number, i: any) => s + (i.invoice_amount || 0), 0), render: (_: any, r: Purchase) => {
               const amt = allInvoices.filter((i: any) => i.purchase_id === r.id).reduce((s: number, i: any) => s + (i.invoice_amount || 0), 0)
               return fmt(amt)
             } },
             { title: '备注', dataIndex: 'note', width: 200, ellipsis: true, render: fmt0 }
-          ]} dataSource={thisMonthInvoicedData} rowKey="id" size="small" loading={loading}
+          ])} dataSource={thisMonthInvoicedData} rowKey="id" size="small" loading={loading}
             scroll={{ x: 'max-content' }}
             pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
             summary={() => (
@@ -1009,13 +1027,13 @@ export default function PurchaseReports() {
             { title: '总数量(kg)', value: productStatsData.reduce((s, r) => s + r.quantity, 0), color: '#fa8c16' }
           ]} />
           <Table
-            columns={[
+            columns={withSorters([
               { title: '序号', dataIndex: 'seq', width: 60 },
               { title: '产品名称', dataIndex: 'product_name', width: 180 },
               { title: '桶数', dataIndex: 'barrels', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
               { title: '数量(kg)', dataIndex: 'quantity', width: 120, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
               { title: '收票金额（元）', dataIndex: 'invoice_amount', width: 140, align: 'right' as const, render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
-            ]}
+            ])}
             dataSource={productStatsData} rowKey="key" size="small" loading={loading}
             pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
             summary={() => {
@@ -1050,14 +1068,14 @@ export default function PurchaseReports() {
             { title: '总桶数', value: supplierStatsData.reduce((s, r) => s + r.barrels, 0), color: '#fa8c16' }
           ]} />
           <Table
-            columns={[
+            columns={withSorters([
               { title: '序号', dataIndex: 'seq', width: 60 },
               { title: '供应商名称', dataIndex: 'supplier_name', width: 200 },
               { title: '产品项目', dataIndex: 'product_name', width: 180 },
               { title: '桶数', dataIndex: 'barrels', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
               { title: '数量(kg)', dataIndex: 'quantity', width: 120, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
               { title: '收票金额（元）', dataIndex: 'invoice_amount', width: 140, align: 'right' as const, render: (v: number) => `¥${(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}` }
-            ]}
+            ])}
             dataSource={supplierStatsData} rowKey="key" size="small" loading={loading}
             pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
             summary={() => {
@@ -1085,7 +1103,7 @@ export default function PurchaseReports() {
 
   return (
     <div>
-      <FilterBar />
+      {FilterBar()}
       <Tabs
         activeKey={activeTab}
         onChange={(k) => { setActiveTab(k); clearSelection() }}
