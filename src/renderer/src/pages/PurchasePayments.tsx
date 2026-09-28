@@ -9,6 +9,7 @@ import { Purchase, PurchasePayment } from '@shared/types'
 import dayjs from 'dayjs'
 import { useColumnVisibility, ColumnSettingsButton, type ColGroup } from '../components/ColumnSettings'
 import { useRowSelection, BatchDeleteBar } from '../components/RowSelection'
+import { withSorters } from '../components/tableSort'
 
 const { RangePicker } = DatePicker
 
@@ -19,7 +20,7 @@ export default function PurchasePayments() {
   const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [methodFilter, setMethodFilter] = useState<string>('')
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>([dayjs().startOf('month'), dayjs().endOf('month')])
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<PurchasePayment | null>(null)
   const [form] = Form.useForm()
@@ -191,7 +192,7 @@ export default function PurchasePayments() {
   ]
   const { hiddenCols, toggleCol, showAll, hideAll, reset } = useColumnVisibility([])
   const allColKeys = colGroups.flatMap(g => g.items.map(i => i.key))
-  const visibleColumns = columns.filter((c: any) => !c.key || !hiddenCols.has(c.key))
+  const visibleColumns = withSorters(columns.filter((c: any) => !c.key || !hiddenCols.has(c.key)))
 
   return (
     <div>

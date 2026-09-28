@@ -11,6 +11,7 @@ import {
 import type { MenuProps } from 'antd'
 import { useCompany } from '../App'
 import { useRowSelection, BatchDeleteBar } from '../components/RowSelection'
+import { withSorters } from '../components/tableSort'
 import { Contract, Customer, Product, ContractFilter, PaymentRecord, DeliveryRecord } from '@shared/types'
 import dayjs from 'dayjs'
 
@@ -657,7 +658,7 @@ export default function Contracts() {
     )
   }
 
-  const columnsWithAction = [...columns, actionColumn]
+  const columnsWithAction = withSorters([...columns, actionColumn])
 
   return (
     <div>

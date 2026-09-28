@@ -3,12 +3,13 @@ import {
   Table, Button, Modal, Form, Input, InputNumber, Select, DatePicker,
   Space, message, Popconfirm, Tag, Row, Col, Statistic, Card, Input as AntInput
 } from 'antd'
-import { PlusOutlined, EditOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons'
+import { PlusOutlined, EditOutlined, DeleteOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { useCompany } from '../App'
 import { PaymentRecord, Contract } from '@shared/types'
 import dayjs from 'dayjs'
 import { useColumnVisibility, ColumnSettingsButton, type ColGroup } from '../components/ColumnSettings'
 import { useRowSelection, BatchDeleteBar } from '../components/RowSelection'
+import { withSorters } from '../components/tableSort'
 
 const { RangePicker } = DatePicker
 
@@ -23,14 +24,14 @@ export default function Payments() {
   const [data, setData] = useState<any[]>([])
   const [contracts, setContracts] = useState<Contract[]>([])
   const [loading, setLoading] = useState(false)
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>([dayjs().startOf('month'), dayjs().endOf('month')])
   const [methodFilter, setMethodFilter] = useState<string>('')
   const [statusFilter, setStatusFilter] = useState<string>('')
   const [batchNo, setBatchNo] = useState('')
+  const [keyword, setKeyword] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<PaymentRecord | null>(null)
   const [form] = Form.useForm()
-  const [summary, setSummary] = useState({ total: 0, wire: 0, acceptance: 0, received: 0 })
   const { selectedRowKeys, toggleRow, clearSelection, isSelected } = useRowSelection()
   // 合同已收款记录（用于计算余额）
   const [contractPayments, setContractPayments] = useState<Record<number, number>>({})
@@ -63,11 +64,6 @@ export default function Payments() {
       batch_no: batchNo || undefined
     }).then(d => {
       setData(d)
-      const total = d.filter((r: any) => r.status === 'received').reduce((s: number, r: any) => s + (r.amount || 0), 0)
-      const wire = d.filter((r: any) => r.status === 'received' && r.payment_method === '电汇').reduce((s: number, r: any) => s + (r.amount || 0), 0)
-      const acceptance = d.filter((r: any) => r.status === 'received' && r.payment_method === '承兑').reduce((s: number, r: any) => s + (r.amount || 0), 0)
-      const received = d.filter((r: any) => r.status === 'received').reduce((s: number, r: any) => s + (r.amount || 0), 0)
-      setSummary({ total, wire, acceptance, received })
       setLoading(false)
     })
   }, [currentCompany, dateRange, methodFilter, statusFilter, batchNo])
@@ -181,7 +177,23 @@ export default function Payments() {
   ]
   const { hiddenCols, toggleCol, showAll, hideAll, reset } = useColumnVisibility([])
   const allColKeys = colGroups.flatMap(g => g.items.map(i => i.key))
-  const visibleColumns = columns.filter((c: any) => !c.key || !hiddenCols.has(c.key))
+  const visibleColumns = withSorters(columns.filter((c: any) => !c.key || !hiddenCols.has(c.key)))
+
+  const filtered = data.filter((r: any) => {
+    if (!keyword) return true
+    const k = keyword.toLowerCase()
+    return (r.batch_no || '').toLowerCase().includes(k) ||
+      (r.contract_no || '').toLowerCase().includes(k) ||
+      (r.customer_name || '').toLowerCase().includes(k) ||
+      (r.installment_desc || '').toLowerCase().includes(k)
+  })
+
+  const summary = {
+    total: filtered.filter((r: any) => r.status === 'received').reduce((s: number, r: any) => s + (r.amount || 0), 0),
+    wire: filtered.filter((r: any) => r.status === 'received' && r.payment_method === '电汇').reduce((s: number, r: any) => s + (r.amount || 0), 0),
+    acceptance: filtered.filter((r: any) => r.status === 'received' && r.payment_method === '承兑').reduce((s: number, r: any) => s + (r.amount || 0), 0),
+    received: filtered.filter((r: any) => r.status === 'received').reduce((s: number, r: any) => s + (r.amount || 0), 0)
+  }
 
   return (
     <div>
@@ -208,6 +220,8 @@ export default function Payments() {
         <Select value={statusFilter || undefined} onChange={(v) => setStatusFilter(v || '')} style={{ width: 120 }}
           allowClear placeholder="收款状态"
           options={[{ label: '待确认', value: 'pending' }, { label: '已收款', value: 'received' }]} />
+        <AntInput prefix={<SearchOutlined />} placeholder="合同编号/客户/批次号/期次说明" value={keyword}
+          onChange={e => setKeyword(e.target.value)} style={{ width: 250 }} allowClear />
         <AntInput placeholder="批次号" value={batchNo} onChange={e => setBatchNo(e.target.value)} style={{ width: 140 }} allowClear />
         <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>新增收款</Button>
         <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
@@ -231,7 +245,7 @@ export default function Payments() {
         entityName="条记录"
       />
 
-      <Table columns={visibleColumns} dataSource={data} rowKey="id" loading={loading} size="small"
+      <Table columns={visibleColumns} dataSource={filtered} rowKey="id" loading={loading} size="small"
         scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }}
         rowClassName={(r) => isSelected(r.id) ? 'row-selected' : ''}

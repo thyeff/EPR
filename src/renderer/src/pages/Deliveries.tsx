@@ -3,12 +3,13 @@ import {
   Table, Button, Modal, Form, Input, InputNumber, Select, DatePicker,
   Space, message, Popconfirm, Tag, Row, Col, Statistic, Card, Tooltip
 } from 'antd'
-import { PlusOutlined, EditOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons'
+import { PlusOutlined, EditOutlined, DeleteOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { useCompany } from '../App'
 import { DeliveryRecord, Contract } from '@shared/types'
 import dayjs from 'dayjs'
 import { useColumnVisibility, ColumnSettingsButton, type ColGroup } from '../components/ColumnSettings'
 import { useRowSelection, BatchDeleteBar } from '../components/RowSelection'
+import { withSorters } from '../components/tableSort'
 
 const { RangePicker } = DatePicker
 
@@ -24,13 +25,13 @@ export default function Deliveries() {
   const [data, setData] = useState<DeliveryRecord[]>([])
   const [contracts, setContracts] = useState<Contract[]>([])
   const [loading, setLoading] = useState(false)
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>([dayjs().startOf('month'), dayjs().endOf('month')])
   const [statusFilter, setStatusFilter] = useState<string>('')
   const [batchNo, setBatchNo] = useState('')
+  const [keyword, setKeyword] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<DeliveryRecord | null>(null)
   const [form] = Form.useForm()
-  const [summary, setSummary] = useState({ total: 0, shipped: 0, arrived: 0, pending: 0 })
   const { selectedRowKeys, toggleRow, clearSelection, isSelected } = useRowSelection()
 
   // 选合同时自动带出合同数量作为建议发货数量，并同步要求发货日期
@@ -62,11 +63,6 @@ export default function Deliveries() {
       batch_no: batchNo || undefined
     }).then((d: DeliveryRecord[]) => {
       setData(d)
-      const total = d.reduce((s, r) => s + (r.quantity || 0), 0)
-      const shipped = d.filter(r => r.status === 'shipped').reduce((s, r) => s + (r.quantity || 0), 0)
-      const arrived = d.filter(r => r.status === 'arrived').reduce((s, r) => s + (r.quantity || 0), 0)
-      const pending = d.filter(r => r.status === 'pending').reduce((s, r) => s + (r.quantity || 0), 0)
-      setSummary({ total, shipped, arrived, pending })
       setLoading(false)
     })
   }, [currentCompany, dateRange, statusFilter, batchNo])
@@ -204,7 +200,23 @@ export default function Deliveries() {
   ]
   const { hiddenCols, toggleCol, showAll, hideAll, reset } = useColumnVisibility([])
   const allColKeys = colGroups.flatMap(g => g.items.map(i => i.key))
-  const visibleColumns = columns.filter((c: any) => !c.key || !hiddenCols.has(c.key))
+  const visibleColumns = withSorters(columns.filter((c: any) => !c.key || !hiddenCols.has(c.key)))
+
+  const filtered = data.filter(r => {
+    if (!keyword) return true
+    const k = keyword.toLowerCase()
+    return (r.batch_no || '').toLowerCase().includes(k) ||
+      (r.contract_no || '').toLowerCase().includes(k) ||
+      (r.customer_name || '').toLowerCase().includes(k) ||
+      (r.product_name || '').toLowerCase().includes(k)
+  })
+
+  const summary = {
+    total: filtered.reduce((s, r) => s + (r.quantity || 0), 0),
+    shipped: filtered.filter(r => r.status === 'shipped').reduce((s, r) => s + (r.quantity || 0), 0),
+    arrived: filtered.filter(r => r.status === 'arrived').reduce((s, r) => s + (r.quantity || 0), 0),
+    pending: filtered.filter(r => r.status === 'pending').reduce((s, r) => s + (r.quantity || 0), 0)
+  }
 
   return (
     <div>
@@ -232,6 +244,8 @@ export default function Deliveries() {
             { label: '已发货', value: 'shipped' },
             { label: '已到货', value: 'arrived' }
           ]} />
+        <Input prefix={<SearchOutlined />} placeholder="合同编号/客户/品名/批次号" value={keyword}
+          onChange={e => setKeyword(e.target.value)} style={{ width: 240 }} allowClear />
         <Input placeholder="批次号" value={batchNo} onChange={e => setBatchNo(e.target.value)} style={{ width: 140 }} allowClear />
         <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>新增发货</Button>
         <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
@@ -255,7 +269,7 @@ export default function Deliveries() {
         entityName="条记录"
       />
 
-      <Table columns={visibleColumns} dataSource={data} rowKey="id" loading={loading} size="small"
+      <Table columns={visibleColumns} dataSource={filtered} rowKey="id" loading={loading} size="small"
         scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }}
         rowClassName={(r) => isSelected(r.id) ? 'row-selected' : ''}

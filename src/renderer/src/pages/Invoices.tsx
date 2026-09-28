@@ -11,6 +11,7 @@ import { useCompany } from '../App'
 import { Contract } from '@shared/types'
 import { useColumnVisibility, ColumnSettingsButton, type ColGroup } from '../components/ColumnSettings'
 import { useRowSelection, BatchDeleteBar } from '../components/RowSelection'
+import { withSorters } from '../components/tableSort'
 import dayjs from 'dayjs'
 
 const { RangePicker } = DatePicker
@@ -41,7 +42,7 @@ export default function Invoices() {
   const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
-  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
+  const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>([dayjs().startOf('month'), dayjs().endOf('month')])
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<SalesInvoiceRecord | null>(null)
   const [form] = Form.useForm()
@@ -244,7 +245,7 @@ export default function Invoices() {
   ]
   const { hiddenCols, toggleCol, showAll, hideAll, reset } = useColumnVisibility([])
   const allColKeys = colGroups.flatMap(g => g.items.map(i => i.key))
-  const visibleColumns = columns.filter((c: any) => !c.key || !hiddenCols.has(c.key))
+  const visibleColumns = withSorters(columns.filter((c: any) => !c.key || !hiddenCols.has(c.key)))
 
   return (
     <div>
