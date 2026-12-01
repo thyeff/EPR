@@ -2,7 +2,7 @@ appId: com.mini-erp.app
 productName: 化工贸易应收管理系统
 directories:
   buildResources: build
-  output: C:/Users/13706/Desktop/mini-erp/安装包
+  output: C:/Users/13706/Desktop/ERP/release
 npmRebuild: false
 # 注意：不要再用 afterPack 钩子往 appOutDir 写 portable.tag
 # nsis 与 portable 共用同一个 win-unpacked，标记会被打进安装包 → 安装版被误判为便携版
@@ -43,5 +43,7 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 化工贸易应收管理系统
+  # 安装前结束旧进程；删掉旧版卸载注册表项，避免旧卸载器删掉整个安装目录
+  include: build/installer.nsh
 portable:
   artifactName: ${productName}-${version}-便携版.${ext}
