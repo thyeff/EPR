@@ -1,10 +1,12 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
-  Table, Button, Modal, Form, Input, InputNumber, Select, DatePicker,
-  Space, message, Popconfirm, Tag, Row, Col, Card, Statistic
+  Table, Button, Drawer, Form, Input, InputNumber, Select, DatePicker,
+  Space, message, Popconfirm, Tag, Row, Col, Card, Statistic, Divider
 } from 'antd'
 import {
-  PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined, ReloadOutlined
+  PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined, ReloadOutlined, MinusCircleOutlined,
+  FileTextOutlined
 } from '@ant-design/icons'
 import { useCompany } from '../App'
 import { Purchase, Supplier, Product } from '@shared/types'
@@ -26,6 +28,7 @@ const STATUS_MAP: Record<string, { text: string; color: string }> = {
 
 export default function PurchaseContracts() {
   const { currentCompany } = useCompany()
+  const navigate = useNavigate()
   const [data, setData] = useState<Purchase[]>([])
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [products, setProducts] = useState<Product[]>([])
@@ -85,69 +88,64 @@ export default function PurchaseContracts() {
     return true
   })
 
-  // 统计基于全部已加载数据
-  const totalCount = data.length
-  const totalAmount = data.reduce((s, p) => s + (p.amount || 0), 0)
-  const completedCount = data.filter(p => p.is_completed === 1).length
+  // 统计与表格同口径（按当前筛选）
+  const totalCount = filtered.length
+  const totalAmount = filtered.reduce((s, p) => s + (p.amount || 0), 0)
+  const completedCount = filtered.filter(p => p.is_completed === 1).length
   const inProgressCount = totalCount - completedCount
 
-  // 自动计算：数量、单价、合同款总额
-  const calcFields = (changed: any, all: any) => {
-    const barrels = Number(all.barrels || 0)
-    const netWeight = Number(all.net_weight_per_barrel || 0)
-    const updates: any = {}
+  // 自动计算：明细行数量/单价/金额，合同款总额 = 明细产品金额合计 + 进口税费
+  const emptyItem = () => ({
+    product_id: undefined, supply_unit: 'kg', barrels: 0, net_weight_per_barrel: 0,
+    quantity: 0, unit_price: 0, unit_price_per_barrel: 0, product_amount: 0
+  })
 
-    // 桶数/净重变化 → 重算数量
-    if (changed.barrels !== undefined || changed.net_weight_per_barrel !== undefined) {
-      updates.quantity = (barrels * netWeight).toFixed(2)
+  const calcItem = (index: number, changed: any) => {
+    const items = form.getFieldValue('items') || []
+    const it: any = { ...(items[index] || {}) }
+    const barrels = Number(it.barrels || 0)
+    const nw = Number(it.net_weight_per_barrel || 0)
+    // 供应单位以表头为准，整张采购单统一
+    const unit = form.getFieldValue('supply_unit') || 'kg'
+    it.supply_unit = unit
+    // 有桶数和净重时数量自动算；没有时保留手填的数量
+    if ((changed.barrels !== undefined || changed.net_weight_per_barrel !== undefined) && barrels > 0 && nw > 0) {
+      it.quantity = Number((barrels * nw).toFixed(2))
     }
-
-    const quantity = Number(updates.quantity ?? all.quantity ?? 0)
-
-    // 【新增】输入单价 → 自动算出产品金额（原来只支持「产品金额 → 反推单价」单向）
-    // 同时做单价互锁：改元/公斤自动算元/桶，改元/桶自动算元/公斤（与销售合同登记一致）
-    if (changed.unit_price !== undefined || changed.unit_price_per_barrel !== undefined) {
-      if (changed.unit_price !== undefined && netWeight > 0) {
-        updates.unit_price_per_barrel = (Number(changed.unit_price || 0) * netWeight).toFixed(2)
-      } else if (changed.unit_price_per_barrel !== undefined && netWeight > 0) {
-        updates.unit_price = (Number(changed.unit_price_per_barrel || 0) / netWeight).toFixed(4)
+    if (changed.unit_price !== undefined && nw > 0) {
+      it.unit_price_per_barrel = Number((Number(changed.unit_price || 0) * nw).toFixed(2))
+    } else if (changed.unit_price_per_barrel !== undefined && nw > 0) {
+      it.unit_price = Number((Number(changed.unit_price_per_barrel || 0) / nw).toFixed(4))
+    } else if (changed.net_weight_per_barrel !== undefined && nw > 0 && Number(it.unit_price || 0) > 0) {
+      it.unit_price_per_barrel = Number((Number(it.unit_price) * nw).toFixed(2))
+    }
+    const qty = Number(it.quantity || 0)
+    const pk = Number(it.unit_price || 0)
+    const pb = Number(it.unit_price_per_barrel || 0)
+    const hasPrice = pk > 0 || pb > 0
+    if (changed.product_amount !== undefined || (!hasPrice && Number(it.product_amount || 0) > 0)) {
+      // 用户填了金额（或单价还没填、金额已填）：反算单价，不覆盖金额
+      const amt = Number(it.product_amount || 0)
+      if (qty > 0) {
+        it.unit_price = Number((amt / qty).toFixed(4))
+        if (nw > 0) it.unit_price_per_barrel = Number((amt / qty * nw).toFixed(2))
       }
-      const pk = Number(updates.unit_price ?? all.unit_price ?? 0)
-      const pb = Number(updates.unit_price_per_barrel ?? all.unit_price_per_barrel ?? 0)
-      const supplyUnit = all.supply_unit || 'kg'
-      const amt = supplyUnit === 'barrel'
-        ? (pb > 0 ? barrels * pb : quantity * pk)
-        : quantity * pk
-      updates.product_amount = amt.toFixed(2)
+    } else {
+      // 桶模式优先用元/桶；没有元/桶时退回按公斤算，避免金额被算成 0
+      it.product_amount = Number((unit === 'barrel' && pb > 0 ? barrels * pb : qty * pk).toFixed(2))
     }
+    form.setFieldValue(['items', index], it)
+    calcFields({})
+  }
 
-    // 产品金额变化 → 推算单价（元/公斤、元/桶）
-    if (changed.product_amount !== undefined) {
-      const productAmount = Number(changed.product_amount || 0)
-      if (quantity > 0) {
-        const priceKg = productAmount / quantity
-        updates.unit_price = priceKg.toFixed(4)
-        if (netWeight > 0) {
-          updates.unit_price_per_barrel = (priceKg * netWeight).toFixed(2)
-        }
-      }
-    }
-
-    // 合同款总额 = 产品金额 + 关税 + 消费税 + 增值税（可手动覆盖）
-    if (changed.product_amount !== undefined || changed.unit_price !== undefined ||
-        changed.unit_price_per_barrel !== undefined ||
-        changed.import_tariff !== undefined ||
-        changed.import_consumption_tax !== undefined || changed.import_vat !== undefined) {
-      const productAmount = Number(updates.product_amount ?? changed.product_amount ?? all.product_amount ?? 0)
-      const tariff = Number(changed.import_tariff ?? all.import_tariff ?? 0)
-      const consumptionTax = Number(changed.import_consumption_tax ?? all.import_consumption_tax ?? 0)
-      const vat = Number(changed.import_vat ?? all.import_vat ?? 0)
-      updates.amount = (productAmount + tariff + consumptionTax + vat).toFixed(2)
-    }
-
-    if (Object.keys(updates).length) {
-      form.setFieldsValue(updates)
-    }
+  const calcFields = (changed: any) => {
+    if (changed.amount !== undefined && Object.keys(changed).length === 1) return
+    const all = form.getFieldsValue()
+    const items: any[] = all.items || []
+    const productAmount = items.reduce((s, it) => s + Number(it?.product_amount || 0), 0)
+    const amount = productAmount + Number(all.import_tariff || 0)
+      + Number(all.import_consumption_tax || 0) + Number(all.import_vat || 0)
+    form.setFieldsValue({ amount: Number(amount.toFixed(2)) })
   }
 
   const handleAdd = () => {
@@ -156,8 +154,7 @@ export default function PurchaseContracts() {
     form.setFieldsValue({
       purchase_date: dayjs(),
       supply_unit: 'kg',
-      barrels: 0, net_weight_per_barrel: 0, quantity: 0,
-      unit_price: 0, unit_price_per_barrel: 0, product_amount: 0,
+      items: [emptyItem()],
       import_tariff: 0, import_consumption_tax: 0, import_vat: 0, amount: 0,
       is_completed: 0
     })
@@ -168,8 +165,16 @@ export default function PurchaseContracts() {
     setEditing(record)
     // 需求日期为 YYYY-MM 月份格式
     const reqDate = record.requested_date
+    const items = (record.items && record.items.length > 0) ? record.items : [{
+      product_id: record.product_id, supply_unit: record.supply_unit || 'kg',
+      barrels: record.barrels || 0, net_weight_per_barrel: record.net_weight_per_barrel || 0,
+      quantity: record.quantity || 0, unit_price: record.unit_price || 0,
+      unit_price_per_barrel: record.unit_price_per_barrel || 0,
+      product_amount: record.product_amount || 0
+    }]
     form.setFieldsValue({
       ...record,
+      items,
       purchase_date: record.purchase_date ? dayjs(record.purchase_date) : null,
       requested_date: reqDate ? dayjs(reqDate) : null
     })
@@ -201,15 +206,19 @@ export default function PurchaseContracts() {
     })
   }
 
-  // 选择产品 → 带出默认供货单位和单价
-  const handleProductChange = (productId: number) => {
+  // 选择产品 → 带出单价（供应单位以表头为准）
+  const handleProductChange = (productId: number, index = 0) => {
     const p = products.find(x => x.id === productId)
     if (!p) return
-    form.setFieldsValue({
-      supply_unit: p.default_unit || 'kg',
-      unit_price: p.unit_price_per_kg || 0,
-      unit_price_per_barrel: p.unit_price_per_barrel || 0
-    })
+    const items = form.getFieldValue('items') || []
+    const it: any = { ...(items[index] || {}) }
+    it.product_id = productId
+    it.unit_price = p.unit_price_per_kg || 0
+    it.unit_price_per_barrel = p.unit_price_per_barrel || 0
+    // 第一行选产品时，表头供应单位跟随该产品默认单位
+    if (index === 0 && p.default_unit) form.setFieldValue('supply_unit', p.default_unit)
+    form.setFieldValue(['items', index], it)
+    calcItem(index, {})
   }
 
   const handleSubmit = async () => {
@@ -224,6 +233,20 @@ export default function PurchaseContracts() {
     // 需求日期保存为 YYYY-MM
     values.requested_date = values.requested_date ? dayjs(values.requested_date).format('YYYY-MM') : null
     values.company_id = currentCompany!.id
+    // 明细汇总回写采购单头，入库/报表仍按整单读取；供应单位统一用表头
+    const unit = values.supply_unit || 'kg'
+    const items: any[] = (values.items || []).map((it: any) => ({ ...it, supply_unit: unit }))
+    values.items = items
+    const productAmount = items.reduce((s, it) => s + Number(it?.product_amount || 0), 0)
+    const quantity = items.reduce((s, it) => s + Number(it?.quantity || 0), 0)
+    values.product_id = items[0]?.product_id || null
+    values.supply_unit = unit
+    values.barrels = items.reduce((s, it) => s + Number(it?.barrels || 0), 0)
+    values.quantity = quantity
+    values.unit_price = quantity > 0 ? productAmount / quantity : 0
+    values.product_amount = productAmount
+    values.amount = productAmount + Number(values.import_tariff || 0)
+      + Number(values.import_consumption_tax || 0) + Number(values.import_vat || 0)
 
     try {
       if (editing) {
@@ -336,15 +359,15 @@ export default function PurchaseContracts() {
         </Col>
         <Col span={6}>
           <Card size="small"><Statistic title="合同款总额" value={totalAmount} precision={2} prefix="¥"
-            valueStyle={{ color: '#1677ff' }} /></Card>
+            valueStyle={{ color: '#3A6EA5' }} /></Card>
         </Col>
         <Col span={6}>
           <Card size="small"><Statistic title="已完成数" value={completedCount}
-            valueStyle={{ color: '#52c41a' }} /></Card>
+            valueStyle={{ color: '#2E8B57' }} /></Card>
         </Col>
         <Col span={6}>
           <Card size="small"><Statistic title="进行中数" value={inProgressCount}
-            valueStyle={{ color: '#fa8c16' }} /></Card>
+            valueStyle={{ color: '#C77C1E' }} /></Card>
         </Col>
       </Row>
 
@@ -368,6 +391,7 @@ export default function PurchaseContracts() {
           ]} />
         <RangePicker value={dateRange as any} onChange={(v) => setDateRange(v as any)} />
         <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>新增采购合同</Button>
+        <Button icon={<FileTextOutlined />} onClick={() => navigate('/purchase-reports')}>报表中心</Button>
         <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
       </Space>
 
@@ -399,10 +423,10 @@ export default function PurchaseContracts() {
         scroll={{ x: 'max-content' }}
         pagination={{ pageSize: 20, showTotal: (t) => `共 ${t} 条` }} />
 
-      {/* 新增/编辑 Modal */}
-      <Modal title={editing ? '编辑采购合同' : '新增采购合同'} open={modalOpen}
-        onOk={handleSubmit} onCancel={() => setModalOpen(false)}
-        width={900} okText="保存" cancelText="取消" destroyOnClose>
+      {/* 新增/编辑抽屉 */}
+      <Drawer title={editing ? '编辑采购合同' : '新增采购合同'} open={modalOpen}
+        onClose={() => setModalOpen(false)} width={1080} destroyOnClose
+        footer={<Space><Button onClick={() => setModalOpen(false)}>取消</Button><Button type="primary" onClick={handleSubmit}>保存</Button></Space>}>
         <Form form={form} layout="vertical" onValuesChange={calcFields}>
           <Row gutter={16}>
             <Col span={8}>
@@ -436,55 +460,72 @@ export default function PurchaseContracts() {
               </Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item name="product_id" label="产品" rules={[{ required: true, message: '请选择产品' }]}>
-                <Select showSearch optionFilterProp="label" placeholder="选择产品"
-                  options={products.map(p => ({ label: p.name, value: p.id }))}
-                  onChange={handleProductChange} />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
-            <Col span={6}>
-              <Form.Item name="barrels" label="桶数">
-                <InputNumber style={{ width: '100%' }} min={0} precision={2} />
-              </Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item name="net_weight_per_barrel" label="每桶净重">
-                <InputNumber style={{ width: '100%' }} min={0} precision={3} />
-              </Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item name="quantity" label="数量(公斤)">
-                <InputNumber style={{ width: '100%' }} min={0} precision={2} disabled />
-              </Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item name="supply_unit" label="供应单位">
+              <Form.Item name="supply_unit" label="供应单位" tooltip="整张采购单统一按此单位计价">
                 <Select options={[
                   { label: '公斤', value: 'kg' },
                   { label: '桶', value: 'barrel' }
-                ]} />
+                ]} onChange={() => (form.getFieldValue('items') || []).forEach((_: any, i: number) => calcItem(i, {}))} />
               </Form.Item>
             </Col>
           </Row>
-          <Row gutter={16}>
-            <Col span={8}>
-              <Form.Item name="unit_price" label="单价(元/公斤)">
-                <InputNumber style={{ width: '100%' }} min={0} precision={4} />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="unit_price_per_barrel" label="单价(元/桶)">
-                <InputNumber style={{ width: '100%' }} min={0} precision={2} />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="product_amount" label="产品金额">
-                <InputNumber style={{ width: '100%' }} min={0} precision={2} />
-              </Form.Item>
-            </Col>
-          </Row>
+          <Divider orientation="left">采购明细</Divider>
+          <Form.List name="items">
+            {(fields, { add, remove }) => (
+              <>
+                {fields.map((field, index) => (
+                  <Row gutter={8} key={field.key} align="bottom" style={{ marginBottom: 4 }}>
+                    <Col span={4}>
+                      <Form.Item name={[field.name, 'product_id']} label={index === 0 ? '产品' : ''}
+                        rules={[{ required: true, message: '请选择产品' }]}>
+                        <Select showSearch optionFilterProp="label" placeholder="选择产品"
+                          options={products.map(p => ({ label: p.name, value: p.id }))}
+                          onChange={(v) => handleProductChange(v, index)} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={2}>
+                      <Form.Item name={[field.name, 'barrels']} label={index === 0 ? '桶数' : ''}>
+                        <InputNumber style={{ width: '100%' }} min={0} precision={2} onChange={() => calcItem(index, { barrels: 1 })} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={3}>
+                      <Form.Item name={[field.name, 'net_weight_per_barrel']} label={index === 0 ? '每桶净重' : ''}>
+                        <InputNumber style={{ width: '100%' }} min={0} precision={3} onChange={() => calcItem(index, { net_weight_per_barrel: 1 })} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={3}>
+                      <Form.Item name={[field.name, 'quantity']} label={index === 0 ? '数量(公斤)' : ''}>
+                        <InputNumber style={{ width: '100%' }} min={0} precision={2} onChange={() => calcItem(index, {})} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={4}>
+                      <Form.Item name={[field.name, 'unit_price']} label={index === 0 ? '单价(元/公斤)' : ''}>
+                        <InputNumber style={{ width: '100%' }} min={0} precision={4} onChange={(v) => calcItem(index, { unit_price: v })} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={3}>
+                      <Form.Item name={[field.name, 'unit_price_per_barrel']} label={index === 0 ? '单价(元/桶)' : ''}>
+                        <InputNumber style={{ width: '100%' }} min={0} precision={2} onChange={(v) => calcItem(index, { unit_price_per_barrel: v })} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={4}>
+                      <Form.Item name={[field.name, 'product_amount']} label={index === 0 ? '产品金额' : ''}>
+                        <InputNumber style={{ width: '100%' }} min={0} precision={2} onChange={(v) => calcItem(index, { product_amount: v })} />
+                      </Form.Item>
+                    </Col>
+                    <Col span={1}>
+                      {fields.length > 1 && (
+                        <Button type="text" danger icon={<MinusCircleOutlined />} style={{ marginBottom: 24 }}
+                          onClick={() => { remove(field.name); setTimeout(() => calcFields({}), 0) }} />
+                      )}
+                    </Col>
+                  </Row>
+                ))}
+                <Button type="dashed" block icon={<PlusOutlined />} onClick={() => add(emptyItem())}>
+                  增加产品行
+                </Button>
+              </>
+            )}
+          </Form.List>
           <Row gutter={16}>
             <Col span={6}>
               <Form.Item name="import_tariff" label="进口关税">
@@ -502,8 +543,8 @@ export default function PurchaseContracts() {
               </Form.Item>
             </Col>
             <Col span={6}>
-              <Form.Item name="amount" label="合同款总额">
-                <InputNumber style={{ width: '100%' }} min={0} precision={2} />
+              <Form.Item name="amount" label="合同款总额" tooltip="自动计算：产品金额合计 + 进口关税 + 消费税 + 增值税">
+                <InputNumber style={{ width: '100%' }} min={0} precision={2} disabled />
               </Form.Item>
             </Col>
           </Row>
@@ -538,7 +579,7 @@ export default function PurchaseContracts() {
             <TextArea rows={3} />
           </Form.Item>
         </Form>
-      </Modal>
+      </Drawer>
     </div>
   )
 }

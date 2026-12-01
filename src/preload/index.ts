@@ -1,6 +1,17 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
+  // 窗口控制（自绘标题栏）
+  windowControls: {
+    minimize: () => ipcRenderer.send('window:minimize'),
+    toggleMaximize: () => ipcRenderer.send('window:toggleMaximize'),
+    close: () => ipcRenderer.send('window:close'),
+    onMaximized: (cb: (v: boolean) => void) => {
+      ipcRenderer.on('window:maximized', (_e, v: boolean) => cb(v))
+      return () => ipcRenderer.removeAllListeners('window:maximized')
+    }
+  },
+
   // 公司
   getCompanies: () => ipcRenderer.invoke('db:getCompanies'),
 

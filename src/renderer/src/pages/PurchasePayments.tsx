@@ -204,10 +204,10 @@ export default function PurchasePayments() {
           <Card size="small"><Statistic title="付款总额" value={totalAmount} precision={2} prefix="¥" /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="电汇金额" value={wireAmount} precision={2} prefix="¥" valueStyle={{ color: '#1677ff' }} /></Card>
+          <Card size="small"><Statistic title="电汇金额" value={wireAmount} precision={2} prefix="¥" valueStyle={{ color: '#3A6EA5' }} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="承兑金额" value={acceptanceAmount} precision={2} prefix="¥" valueStyle={{ color: '#722ed1' }} /></Card>
+          <Card size="small"><Statistic title="承兑金额" value={acceptanceAmount} precision={2} prefix="¥" valueStyle={{ color: '#6B5B95' }} /></Card>
         </Col>
       </Row>
 

@@ -203,7 +203,7 @@ export default function Invoices() {
     { title: '开票数量(公斤)', dataIndex: 'invoice_quantity', key: 'invoice_quantity', width: 120, align: 'right' as const,
       render: (v: number) => v?.toFixed(2) },
     { title: '开票金额（元）', dataIndex: 'invoice_amount', key: 'invoice_amount', width: 120, align: 'right' as const,
-      render: (v: number) => v ? <span style={{ color: '#1677ff' }}>{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : '-' },
+      render: (v: number) => v ? <span style={{ color: '#3A6EA5' }}>{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : '-' },
     { title: '发票号', dataIndex: 'invoice_number', key: 'invoice_number', width: 180,
       render: (v: string) => v || '-' },
     { title: '应收款到期日', dataIndex: 'payment_due_date', key: 'payment_due_date', width: 110,
@@ -252,9 +252,9 @@ export default function Invoices() {
       <Card size="small" style={{ marginBottom: 12 }}>
         <Row gutter={16}>
           <Col span={6}><Statistic title="开票记录数" value={stats.total} prefix={<FileTextOutlined />} /></Col>
-          <Col span={6}><Statistic title="开票总金额" value={stats.totalAmount} precision={2} prefix="¥" valueStyle={{ color: '#1677ff' }} /></Col>
-          <Col span={6}><Statistic title="本月开票金额" value={stats.thisMonthAmount} precision={2} prefix="¥" valueStyle={{ color: '#52c41a' }} /></Col>
-          <Col span={6}><Statistic title="逾期记录" value={stats.overdueCount} valueStyle={{ color: '#ff4d4f' }} /></Col>
+          <Col span={6}><Statistic title="开票总金额" value={stats.totalAmount} precision={2} prefix="¥" valueStyle={{ color: '#3A6EA5' }} /></Col>
+          <Col span={6}><Statistic title="本月开票金额" value={stats.thisMonthAmount} precision={2} prefix="¥" valueStyle={{ color: '#2E8B57' }} /></Col>
+          <Col span={6}><Statistic title="逾期记录" value={stats.overdueCount} valueStyle={{ color: '#C9483B' }} /></Col>
         </Row>
       </Card>
 
@@ -333,13 +333,15 @@ export default function Invoices() {
                   setSelectedContractId(v)
                   const c = contracts.find(x => x.id === v)
                   if (c) {
-                    const existingTotal = data.filter(r => r.contract_id === v).reduce((s, r) => s + (r.invoice_amount || 0), 0)
-                    const remaining = (c.contract_amount || 0) - existingTotal
+                    // 默认取剩余未开部分（金额、数量、桶数），已开满时为 0
+                    const mine = data.filter(r => r.contract_id === v)
+                    const sum = (k: 'invoice_amount' | 'invoice_quantity' | 'invoice_barrels') => mine.reduce((s, r) => s + (r[k] || 0), 0)
+                    const left = (total: number, used: number) => Number(Math.max(0, total - used).toFixed(2))
                     form.setFieldsValue({
-                      invoice_barrels: c.barrels || 0,
+                      invoice_barrels: left(c.barrels || 0, sum('invoice_barrels')),
                       invoice_net_weight_per_barrel: c.net_weight_per_barrel || 0,
-                      invoice_quantity: c.quantity || 0,
-                      invoice_amount: remaining > 0 ? remaining : 0
+                      invoice_quantity: left(c.quantity || 0, sum('invoice_quantity')),
+                      invoice_amount: left(c.contract_amount || 0, sum('invoice_amount'))
                     })
                   }
                 }}
@@ -368,8 +370,8 @@ export default function Invoices() {
                 const remaining = (selectedContract.contract_amount || 0) - invoicedTotal
                 return (
                   <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>
-                    已开票金额：<span style={{ color: '#1677ff' }}>¥{invoicedTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                    {'  '}剩余未开：<span style={{ color: remaining > 0 ? '#fa8c16' : '#52c41a' }}>¥{remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    已开票金额：<span style={{ color: '#3A6EA5' }}>¥{invoicedTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    {'  '}剩余未开：<span style={{ color: remaining > 0 ? '#C77C1E' : '#2E8B57' }}>¥{remaining.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                   </div>
                 )
               })()}

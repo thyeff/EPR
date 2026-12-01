@@ -6,7 +6,7 @@ import {
 } from 'antd'
 import {
   PlusOutlined, EditOutlined, DeleteOutlined, SearchOutlined,
-  ImportOutlined, ExportOutlined, ReloadOutlined, FileTextOutlined, SettingOutlined
+  ImportOutlined, ExportOutlined, ReloadOutlined, FileTextOutlined, SettingOutlined, MinusCircleOutlined
 } from '@ant-design/icons'
 import type { MenuProps } from 'antd'
 import { useCompany } from '../App'
@@ -63,9 +63,7 @@ export default function Contracts() {
     form.resetFields()
     form.setFieldsValue({
       contract_date: dayjs(),
-      supply_unit: 'kg',
-      barrels: 0, net_weight_per_barrel: 0, quantity: 0,
-      unit_price_per_kg: 0, unit_price_per_barrel: 0, product_amount: 0,
+      items: [emptyItem()],
       freight: 0, packaging_fee: 0, discount: 0, other_fee: 0, contract_amount: 0,
       is_overdue: 0, is_completed: 0,
       agreed_acceptance_amount: 0
@@ -78,8 +76,17 @@ export default function Contracts() {
     // 要求发货日期：支持"YYYY-MM"月份格式和"YYYY-MM-DD"日期格式
     const reqDate = record.requested_delivery_date
     const reqDayjs = reqDate ? dayjs(reqDate.length > 7 ? reqDate : reqDate + '-01') : null
+    const items = (record.items && record.items.length > 0) ? record.items : [{
+      product_id: record.product_id, spec: '', maker: '',
+      supply_unit: record.supply_unit || 'kg',
+      barrels: record.barrels || 0, net_weight_per_barrel: record.net_weight_per_barrel || 0,
+      quantity: record.quantity || 0, unit_price_per_kg: record.unit_price_per_kg || 0,
+      unit_price_per_barrel: record.unit_price_per_barrel || 0, product_amount: record.product_amount || 0,
+      note: ''
+    }]
     form.setFieldsValue({
       ...record,
+      items,
       contract_date: record.contract_date ? dayjs(record.contract_date) : null,
       requested_delivery_date: reqDayjs,
       actual_delivery_date: record.actual_delivery_date ? dayjs(record.actual_delivery_date) : null,
@@ -186,88 +193,89 @@ export default function Contracts() {
     load()
   }
 
-  // 自动计算字段：数量、产品金额、合同款；单价互锁；总金额反算单价
-  const calcFields = (changed: any, all: any) => {
-    const barrels = Number(all.barrels || 0)
-    const netWeight = Number(all.net_weight_per_barrel || 0)
-    let priceKg = Number(all.unit_price_per_kg || 0)
-    let priceBarrel = Number(all.unit_price_per_barrel || 0)
-    const freight = Number(all.freight || 0)
-    const packaging = Number(all.packaging_fee || 0)
-    const discount = Number(all.discount || 0)
-    const other = Number(all.other_fee || 0)
-    const supplyUnit = all.supply_unit || 'kg'
+  // 明细行默认值
+  const emptyItem = () => ({
+    product_id: undefined, spec: '', maker: '', supply_unit: 'kg',
+    barrels: 0, net_weight_per_barrel: 0, quantity: 0,
+    unit_price_per_kg: 0, unit_price_per_barrel: 0, product_amount: 0, note: ''
+  })
 
-    const updates: any = {}
-    const quantity = barrels * netWeight
-
-    // 单价互锁：改了元/kg 自动算元/桶，改了元/桶 自动算元/kg
-    if (changed.unit_price_per_kg !== undefined && netWeight > 0) {
-      priceBarrel = priceKg * netWeight
-      updates.unit_price_per_barrel = priceBarrel.toFixed(2)
-    } else if (changed.unit_price_per_barrel !== undefined && netWeight > 0) {
-      priceKg = priceBarrel / netWeight
-      updates.unit_price_per_kg = priceKg.toFixed(4)
-    }
-
-    // 总金额反算单价：用户直接输入产品金额时，自动推算单价
-    if (changed.product_amount !== undefined) {
-      const productAmount = Number(changed.product_amount || 0)
-      if (supplyUnit === 'barrel' && barrels > 0) {
-        // 桶模式：单价/桶 = 总金额 / 桶数
-        const calcPriceBarrel = productAmount / barrels
-        updates.unit_price_per_barrel = calcPriceBarrel.toFixed(2)
-        if (netWeight > 0) {
-          updates.unit_price_per_kg = (calcPriceBarrel / netWeight).toFixed(4)
-        }
-      } else if (quantity > 0) {
-        // 公斤模式：单价/kg = 总金额 / 数量
-        const calcPriceKg = productAmount / quantity
-        updates.unit_price_per_kg = calcPriceKg.toFixed(4)
-        if (netWeight > 0) {
-          updates.unit_price_per_barrel = (calcPriceKg * netWeight).toFixed(2)
-        }
-      }
-    } else {
-      // 正向计算：根据单价和数量算产品金额
-      let productAmount: number
-      if (supplyUnit === 'barrel') {
-        productAmount = priceBarrel > 0 ? barrels * priceBarrel : quantity * priceKg
-      } else {
-        productAmount = quantity * priceKg
-      }
-      updates.product_amount = productAmount.toFixed(2)
-    }
-
-    // 计算合同款总额
-    const finalProductAmount = Number(updates.product_amount || all.product_amount || 0)
-    const contractAmount = finalProductAmount + freight + packaging - discount + other
-    updates.quantity = quantity.toFixed(2)
-    updates.contract_amount = contractAmount.toFixed(2)
-    form.setFieldsValue(updates)
+  // 合同总额 = 明细产品金额合计 + 运费 + 包装费 - 优惠 + 其他
+  const recalcTotal = () => {
+    const all = form.getFieldsValue()
+    const items: any[] = all.items || []
+    const productAmount = items.reduce((s, it) => s + Number(it?.product_amount || 0), 0)
+    const contractAmount = productAmount + Number(all.freight || 0) + Number(all.packaging_fee || 0)
+      - Number(all.discount || 0) + Number(all.other_fee || 0)
+    form.setFieldsValue({ contract_amount: Number(contractAmount.toFixed(2)) })
   }
 
-  // 选择产品时自动填充：净重、单价、供货单位
-  const handleProductChange = (productId: number) => {
+  // 单个明细行的数量/单价/金额联动
+  const calcItem = (index: number, changed: any) => {
+    const items = form.getFieldValue('items') || []
+    const it: any = { ...(items[index] || {}) }
+    const barrels = Number(it.barrels || 0)
+    const nw = Number(it.net_weight_per_barrel || 0)
+    let priceKg = Number(it.unit_price_per_kg || 0)
+    let priceBarrel = Number(it.unit_price_per_barrel || 0)
+    // 有桶数和净重时数量自动算；按公斤散装（无桶）时保留手填的数量
+    const quantity = barrels > 0 && nw > 0 ? barrels * nw : Number(it.quantity || 0)
+    const unit = it.supply_unit || 'kg'
+
+    if (changed.unit_price_per_kg !== undefined && nw > 0) {
+      priceBarrel = priceKg * nw
+      it.unit_price_per_barrel = Number(priceBarrel.toFixed(2))
+    } else if (changed.unit_price_per_barrel !== undefined && nw > 0) {
+      priceKg = priceBarrel / nw
+      it.unit_price_per_kg = Number(priceKg.toFixed(4))
+    } else if (changed.net_weight_per_barrel !== undefined && nw > 0 && priceKg > 0) {
+      // 改净重时元/桶跟着元/kg走，保持两种单价一致
+      priceBarrel = priceKg * nw
+      it.unit_price_per_barrel = Number(priceBarrel.toFixed(2))
+    }
+
+    const hasPrice = unit === 'barrel' ? (priceBarrel > 0 || priceKg > 0) : priceKg > 0
+    if (changed.product_amount !== undefined || (!hasPrice && Number(it.product_amount || 0) > 0)) {
+      // 用户填了金额（或单价还没填、金额已填）：按金额反算单价，不覆盖金额
+      const amt = Number(it.product_amount || 0)
+      if (unit === 'barrel' && barrels > 0) {
+        priceBarrel = amt / barrels
+        it.unit_price_per_barrel = Number(priceBarrel.toFixed(2))
+        if (nw > 0) it.unit_price_per_kg = Number((priceBarrel / nw).toFixed(4))
+      } else if (quantity > 0) {
+        priceKg = amt / quantity
+        it.unit_price_per_kg = Number(priceKg.toFixed(4))
+        if (nw > 0) it.unit_price_per_barrel = Number((priceKg * nw).toFixed(2))
+      }
+    } else {
+      it.product_amount = Number((unit === 'barrel' && priceBarrel > 0 ? barrels * priceBarrel : quantity * priceKg).toFixed(2))
+    }
+
+    it.quantity = Number(quantity.toFixed(2))
+    form.setFieldValue(['items', index], it)
+    recalcTotal()
+  }
+
+  // 选择产品时自动填充该明细行：规格、供货单位、单价
+  const handleItemProductChange = (index: number, productId: number) => {
     const p = products.find(x => x.id === productId)
     if (!p) return
-    const updates: any = {}
-    // 按产品默认单位设置供货单位
-    if (p.default_unit) updates.supply_unit = p.default_unit
+    const items = form.getFieldValue('items') || []
+    const it: any = { ...(items[index] || {}) }
+    it.supply_unit = p.default_unit || 'kg'
+    it.spec = p.spec || ''
     // 净重不自动带出，用户每次手动输入（桶装净重不统一）
     if (p.unit_price_per_kg) {
-      updates.unit_price_per_kg = p.unit_price_per_kg
-      const netWeight = Number(p.spec || 0)
-      if (netWeight > 0) updates.unit_price_per_barrel = (p.unit_price_per_kg * netWeight).toFixed(2)
+      it.unit_price_per_kg = p.unit_price_per_kg
+      const nw = Number(it.net_weight_per_barrel || 0)
+      if (nw > 0) it.unit_price_per_barrel = Number((p.unit_price_per_kg * nw).toFixed(2))
     } else if (p.unit_price_per_barrel) {
-      updates.unit_price_per_barrel = p.unit_price_per_barrel
-      const netWeight = Number(p.spec || 0)
-      if (netWeight > 0) updates.unit_price_per_kg = (p.unit_price_per_barrel / netWeight).toFixed(4)
+      it.unit_price_per_barrel = p.unit_price_per_barrel
+      const nw = Number(it.net_weight_per_barrel || 0)
+      if (nw > 0) it.unit_price_per_kg = Number((p.unit_price_per_barrel / nw).toFixed(4))
     }
-    form.setFieldsValue(updates)
-    // 触发计算
-    const all = form.getFieldsValue()
-    calcFields({}, all)
+    form.setFieldValue(['items', index], it)
+    calcItem(index, {})
   }
 
   // 选择客户时自动填充：联系人、电话
@@ -328,21 +336,33 @@ export default function Contracts() {
   const [quickInvoiceForm] = Form.useForm()
   const [quickInvoicedTotal, setQuickInvoicedTotal] = useState(0)
 
+  // 开票默认值：金额、数量、桶数都取「合同 − 已开票」的剩余部分，已开满时为 0，避免多开
+  const remainingInvoiceDefaults = (c: Contract, records: any[]) => {
+    const sum = (k: string) => records.reduce((s: number, rec: any) => s + (Number(rec[k]) || 0), 0)
+    const left = (total: number, used: number, digits: number) => Number(Math.max(0, total - used).toFixed(digits))
+    return {
+      invoicedTotal: sum('invoice_amount'),
+      invoice_amount: left(c.contract_amount || 0, sum('invoice_amount'), 2),
+      invoice_barrels: left(c.barrels || 0, sum('invoice_barrels'), 2),
+      invoice_net_weight_per_barrel: c.net_weight_per_barrel || 0,
+      invoice_quantity: left(c.quantity || 0, sum('invoice_quantity'), 2)
+    }
+  }
+
   const handleQuickInvoice = (r: Contract) => {
     setQuickInvoiceContract(r)
     quickInvoiceForm.resetFields()
     window.api.getSalesInvoicesByContract(r.id).then(records => {
-      const total = records.reduce((s: number, rec: any) => s + (rec.invoice_amount || 0), 0)
-      setQuickInvoicedTotal(total)
-      const remaining = (r.contract_amount || 0) - total
+      const d = remainingInvoiceDefaults(r, records)
+      setQuickInvoicedTotal(d.invoicedTotal)
       quickInvoiceForm.setFieldsValue({
         invoice_date: dayjs(),
         invoice_number: '',
-        invoice_amount: remaining > 0 ? remaining : (r.contract_amount || 0),
+        invoice_amount: d.invoice_amount,
         payment_due_date: r.payment_due_date ? dayjs(r.payment_due_date) : null,
-        invoice_barrels: r.barrels || 0,
-        invoice_net_weight_per_barrel: r.net_weight_per_barrel || 0,
-        invoice_quantity: r.quantity || 0
+        invoice_barrels: d.invoice_barrels,
+        invoice_net_weight_per_barrel: d.invoice_net_weight_per_barrel,
+        invoice_quantity: d.invoice_quantity
       })
     })
     setQuickInvoiceOpen(true)
@@ -392,31 +412,30 @@ export default function Contracts() {
         })
       })
     } else if (type === 'delivery') {
-      // 发货登记：加载已有发货记录，设置默认数量
+      // 发货登记：默认数量、桶数取「合同 − 已发货（已发货/已到货）」的剩余部分
       window.api.getDeliveryRecords(contract.id).then(records => {
         setRegDeliveries(records)
-        const totalDelivered = records.reduce((s, d) => s + (d.quantity || 0), 0)
-        const remaining = (contract.quantity || 0) - totalDelivered
+        const shipped = records.filter(d => d.status === 'shipped' || d.status === 'arrived')
+        const remainQty = (contract.quantity || 0) - shipped.reduce((s, d) => s + (d.quantity || 0), 0)
         regForm.setFieldsValue({
           delivery_date: dayjs(),
           requested_delivery_date: contract.requested_delivery_date ? dayjs(contract.requested_delivery_date.length > 7 ? contract.requested_delivery_date : contract.requested_delivery_date + '-01') : null,
-          quantity: remaining > 0 ? Number(remaining.toFixed(2)) : 0,
+          quantity: remainQty > 0 ? Number(remainQty.toFixed(2)) : 0,
           actual_delivery_date: dayjs(),
-          arrival_date: dayjs()
+          arrival_date: null
         })
       })
     } else if (type === 'invoice') {
       window.api.getSalesInvoicesByContract(contract.id).then(records => {
         setRegSalesInvoices(records)
-        const totalInvoiced = records.reduce((s: number, rec: any) => s + (rec.invoice_amount || 0), 0)
-        const remaining = (contract.contract_amount || 0) - totalInvoiced
+        const d = remainingInvoiceDefaults(contract, records)
         regForm.setFieldsValue({
           invoice_date: dayjs(),
-          invoice_amount: remaining > 0 ? remaining : (contract.contract_amount || 0),
+          invoice_amount: d.invoice_amount,
           payment_due_date: contract.payment_due_date ? dayjs(contract.payment_due_date) : null,
-          invoice_barrels: contract.barrels || 0,
-          invoice_net_weight_per_barrel: contract.net_weight_per_barrel || 0,
-          invoice_quantity: contract.quantity || 0
+          invoice_barrels: d.invoice_barrels,
+          invoice_net_weight_per_barrel: d.invoice_net_weight_per_barrel,
+          invoice_quantity: d.invoice_quantity
         })
       })
     } else if (type === 'receivable') {
@@ -434,21 +453,28 @@ export default function Contracts() {
     const id = regContract.id
 
     if (regType === 'payment') {
-      // 收款登记：新增收款记录
+      // 收款登记：与收款登记页一致，默认按已收款入账，报表和仪表盘才会计入
       await window.api.addPaymentRecord({
         ...values,
         payment_date: values.payment_date ? dayjs(values.payment_date).format('YYYY-MM-DD') : null,
+        status: 'received',
         contract_id: id
       })
       message.success('收款登记成功')
     } else if (regType === 'delivery') {
-      // 发货登记：新增发货记录（支持多批次）
+      // 发货登记：状态按日期推断（与发货登记页一致）；桶数按数量 ÷ 每桶净重 换算
+      const actual = values.actual_delivery_date ? dayjs(values.actual_delivery_date).format('YYYY-MM-DD') : null
+      const arrival = values.arrival_date ? dayjs(values.arrival_date).format('YYYY-MM-DD') : null
+      const nw = regContract.net_weight_per_barrel || 0
       await window.api.addDeliveryRecord({
         ...values,
         delivery_date: values.delivery_date ? dayjs(values.delivery_date).format('YYYY-MM-DD') : null,
         requested_delivery_date: values.requested_delivery_date ? dayjs(values.requested_delivery_date).format('YYYY-MM-DD') : null,
-        actual_delivery_date: values.actual_delivery_date ? dayjs(values.actual_delivery_date).format('YYYY-MM-DD') : null,
-        arrival_date: values.arrival_date ? dayjs(values.arrival_date).format('YYYY-MM-DD') : null,
+        actual_delivery_date: actual,
+        arrival_date: arrival,
+        status: arrival ? 'arrived' : (actual ? 'shipped' : 'pending'),
+        barrels: nw > 0 ? Number((Number(values.quantity || 0) / nw).toFixed(2)) : 0,
+        net_weight_per_barrel: nw,
         contract_id: id
       })
       message.success('发货登记成功')
@@ -467,12 +493,13 @@ export default function Contracts() {
       message.success('开票登记成功（支持分批次开票）')
       const records = await window.api.getSalesInvoicesByContract(id)
       setRegSalesInvoices(records)
-      const totalInvoiced = records.reduce((s: number, rec: any) => s + (rec.invoice_amount || 0), 0)
-      const remaining = (regContract!.contract_amount || 0) - totalInvoiced
+      const d = remainingInvoiceDefaults(regContract!, records)
       regForm.setFieldsValue({
         invoice_date: dayjs(),
         invoice_number: '',
-        invoice_amount: remaining > 0 ? remaining : 0
+        invoice_amount: d.invoice_amount,
+        invoice_barrels: d.invoice_barrels,
+        invoice_quantity: d.invoice_quantity
       })
       return
     } else if (regType === 'receivable') {
@@ -555,7 +582,8 @@ export default function Contracts() {
     { key: 'contract_no', title: '合同编号', dataIndex: 'contract_no', width: 120 },
     { key: 'contract_date', title: '签订日期', dataIndex: 'contract_date', width: 100 },
     { key: 'customer_name', title: '单位名称', dataIndex: 'customer_name', width: 160 },
-    { key: 'product_name', title: '品名', dataIndex: 'product_name', width: 120 },
+    { key: 'product_name', title: '品名', dataIndex: 'product_name', width: 120,
+      render: (v: string, r: Contract) => (r.items && r.items.length > 1) ? `${v || ''} 等${r.items.length}项` : (v || '-') },
     { key: 'barrels', title: '桶数', dataIndex: 'barrels', width: 70, align: 'right' as const },
     { key: 'net_weight_per_barrel', title: '净重/桶', dataIndex: 'net_weight_per_barrel', width: 90, align: 'right' as const },
     { key: 'quantity', title: '数量(kg)', dataIndex: 'quantity', width: 90, align: 'right' as const, render: (v: number) => v?.toFixed(2) },
@@ -597,7 +625,7 @@ export default function Contracts() {
       render: (_: any, r: Contract) => {
         const v = r.agreed_acceptance_amount || 0
         const rate = r.discount_rate ?? 0.01
-        return v > 0 ? <span style={{ color: '#fa8c16' }}>{(v * (1 - rate)).toFixed(2)}</span> : '-'
+        return v > 0 ? <span style={{ color: '#C77C1E' }}>{(v * (1 - rate)).toFixed(2)}</span> : '-'
       } },
     { key: 'status', title: '状态', width: 100,
       render: (_: any, r: Contract) => {
@@ -708,11 +736,11 @@ export default function Contracts() {
         })} />
 
       <Drawer title={editing ? '编辑合同' : '新增合同'} open={drawerOpen} onClose={() => setDrawerOpen(false)}
-        width={720} extra={<Space>
+        width={960} extra={<Space>
           <Button onClick={() => setDrawerOpen(false)}>取消</Button>
           <Button type="primary" onClick={handleSubmit}>保存</Button>
         </Space>}>
-        <Form form={form} layout="vertical" onValuesChange={calcFields}>
+        <Form form={form} layout="vertical" onValuesChange={() => recalcTotal()}>
           <Divider orientation="left">基本信息</Divider>
           <Row gutter={16}>
             <Col span={8}>
@@ -731,13 +759,6 @@ export default function Contracts() {
           </Row>
           <Row gutter={16}>
             <Col span={8}>
-              <Form.Item name="product_id" label="产品">
-                <Select showSearch optionFilterProp="label"
-                  options={products.map(p => ({ label: p.name, value: p.id }))}
-                  onChange={handleProductChange} />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
               <Form.Item name="contact_person" label="联系人"><Input /></Form.Item>
             </Col>
             <Col span={8}>
@@ -745,44 +766,81 @@ export default function Contracts() {
             </Col>
           </Row>
 
-          <Divider orientation="left">数量与价格</Divider>
-          <Row gutter={16}>
-            <Col span={6}>
-              <Form.Item name="supply_unit" label="供货单位" rules={[{ required: true }]}>
-                <Select options={[
-                  { label: '公斤', value: 'kg' },
-                  { label: '桶', value: 'barrel' }
-                ]} onChange={() => calcFields({}, form.getFieldsValue())} />
-              </Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item name="barrels" label="桶数"><InputNumber style={{ width: '100%' }} precision={0} /></Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item name="net_weight_per_barrel" label="每桶净重(kg)"><InputNumber style={{ width: '100%' }} precision={2} /></Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item name="quantity" label="数量(kg)"><InputNumber style={{ width: '100%' }} precision={2} disabled /></Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item name="unit_price_per_kg" label="单价(元/kg)"><InputNumber style={{ width: '100%' }} precision={4} /></Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
-            <Col span={6}>
-              <Form.Item name="unit_price_per_barrel" label="单价(元/桶)"><InputNumber style={{ width: '100%' }} precision={2} /></Form.Item>
-            </Col>
-            <Col span={6}>
-              <Form.Item name="product_amount" label="产品金额（可输入反算单价）"><InputNumber style={{ width: '100%' }} precision={2} /></Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
+          <Divider orientation="left">产品明细</Divider>
+          <Form.List name="items">
+            {(fields, { add, remove }) => (
+              <>
+                {fields.map((field, index) => (
+                  <div key={field.key} style={{ border: '1px solid #f0f0f0', borderRadius: 6, padding: '12px 12px 0', marginBottom: 12 }}>
+                    <Row gutter={12}>
+                      <Col span={8}>
+                        <Form.Item name={[field.name, 'product_id']} label="产品" rules={[{ required: true, message: '请选择产品' }]}>
+                          <Select showSearch optionFilterProp="label"
+                            options={products.map(p => ({ label: p.name, value: p.id }))}
+                            onChange={(v) => handleItemProductChange(index, v)} />
+                        </Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item name={[field.name, 'spec']} label="规格型号"><Input /></Form.Item>
+                      </Col>
+                      <Col span={8}>
+                        <Form.Item name={[field.name, 'maker']} label="生产厂家"><Input /></Form.Item>
+                      </Col>
+                    </Row>
+                    <Row gutter={12}>
+                      <Col span={4}>
+                        <Form.Item name={[field.name, 'supply_unit']} label="供货单位">
+                          <Select options={[
+                            { label: '公斤', value: 'kg' },
+                            { label: '桶', value: 'barrel' }
+                          ]} onChange={() => calcItem(index, {})} />
+                        </Form.Item>
+                      </Col>
+                      <Col span={3}>
+                        <Form.Item name={[field.name, 'barrels']} label="桶数"><InputNumber style={{ width: '100%' }} precision={0} onChange={() => calcItem(index, {})} /></Form.Item>
+                      </Col>
+                      <Col span={3}>
+                        <Form.Item name={[field.name, 'net_weight_per_barrel']} label="每桶净重(kg)"><InputNumber style={{ width: '100%' }} precision={2} onChange={(v) => calcItem(index, { net_weight_per_barrel: v })} /></Form.Item>
+                      </Col>
+                      <Col span={3}>
+                        <Form.Item name={[field.name, 'quantity']} label="数量(kg)" tooltip="有桶数和净重时自动计算；散装可直接填写"><InputNumber style={{ width: '100%' }} precision={2} onChange={() => calcItem(index, {})} /></Form.Item>
+                      </Col>
+                      <Col span={3}>
+                        <Form.Item name={[field.name, 'unit_price_per_kg']} label="单价(元/kg)"><InputNumber style={{ width: '100%' }} precision={4} onChange={(v) => calcItem(index, { unit_price_per_kg: v })} /></Form.Item>
+                      </Col>
+                      <Col span={3}>
+                        <Form.Item name={[field.name, 'unit_price_per_barrel']} label="单价(元/桶)"><InputNumber style={{ width: '100%' }} precision={2} onChange={(v) => calcItem(index, { unit_price_per_barrel: v })} /></Form.Item>
+                      </Col>
+                      <Col span={4}>
+                        <Form.Item name={[field.name, 'product_amount']} label="产品金额"><InputNumber style={{ width: '100%' }} precision={2} onChange={(v) => calcItem(index, { product_amount: v })} /></Form.Item>
+                      </Col>
+                      <Col span={1} style={{ display: 'flex', alignItems: 'center', paddingTop: 26 }}>
+                        {fields.length > 1 && (
+                          <Button type="text" danger icon={<MinusCircleOutlined />}
+                            onClick={() => { remove(field.name); setTimeout(() => recalcTotal(), 0) }} />
+                        )}
+                      </Col>
+                    </Row>
+                    <Row gutter={12}>
+                      <Col span={24}>
+                        <Form.Item name={[field.name, 'note']} label="备注"><Input style={{ width: '100%' }} /></Form.Item>
+                      </Col>
+                    </Row>
+                  </div>
+                ))}
+                <Button type="dashed" block icon={<PlusOutlined />} onClick={() => add(emptyItem())}>
+                  增加产品行
+                </Button>
+              </>
+            )}
+          </Form.List>
+          <Row gutter={16} style={{ marginTop: 12 }}>
             <Col span={8}>
               <Form.Item name="contract_amount" label="合同款总额"><InputNumber style={{ width: '100%' }} precision={2} disabled /></Form.Item>
             </Col>
             <Col span={16}>
               <div style={{ fontSize: 12, color: '#999', paddingTop: 30 }}>
-                提示：输入桶数、净重后，可直接填写"产品金额"自动反算单价，或填写单价自动算金额
+                提示：在每个产品行输入桶数、净重后，可直接填写"产品金额"自动反算单价，或填写单价自动算金额
               </div>
             </Col>
           </Row>
@@ -826,17 +884,17 @@ export default function Contracts() {
                   { title: '批次', dataIndex: 'batch_no', width: 100, render: (v: string) => <Tag color="purple">{v}</Tag> },
                   { title: '开票日期', dataIndex: 'invoice_date', width: 100 },
                   { title: '票号', dataIndex: 'invoice_number', width: 160, ellipsis: true },
-                  { title: '金额（元）', dataIndex: 'invoice_amount', width: 110, align: 'right' as const, render: (v: number) => <span style={{ color: '#1677ff' }}>¥{(v||0).toLocaleString(undefined,{minimumFractionDigits:2})}</span> },
+                  { title: '金额（元）', dataIndex: 'invoice_amount', width: 110, align: 'right' as const, render: (v: number) => <span style={{ color: '#3A6EA5' }}>¥{(v||0).toLocaleString(undefined,{minimumFractionDigits:2})}</span> },
                   { title: '到期日', dataIndex: 'payment_due_date', width: 100 }
                 ]}
               />
               <div style={{ marginTop: 4, textAlign: 'right', fontSize: 12 }}>
-                已开票合计：<b style={{ color: '#1677ff' }}>¥{drawerSalesInvoices.reduce((s, r) => s + (r.invoice_amount||0), 0).toLocaleString(undefined,{minimumFractionDigits:2})}</b>
+                已开票合计：<b style={{ color: '#3A6EA5' }}>¥{drawerSalesInvoices.reduce((s, r) => s + (r.invoice_amount||0), 0).toLocaleString(undefined,{minimumFractionDigits:2})}</b>
                 {' / '}合同总额：¥{(editing?.contract_amount||0).toLocaleString(undefined,{minimumFractionDigits:2})}
               </div>
             </div>
           ) : (
-            <div style={{ padding: 12, background: '#fff7e6', borderRadius: 4, marginBottom: 8, fontSize: 12, color: '#d46b08' }}>
+            <div style={{ padding: 12, background: '#fff7e6', borderRadius: 4, marginBottom: 8, fontSize: 12, color: '#A8651A' }}>
               暂无开票记录，请使用"快速开票"或前往开票登记页填写。
             </div>
           )}
@@ -859,8 +917,9 @@ export default function Contracts() {
           <Divider orientation="left">状态</Divider>
           <Row gutter={16}>
             <Col span={6}>
-              <Form.Item name="is_overdue" label="逾期" valuePropName="checked">
-                <Checkbox>标记为逾期</Checkbox>
+              <Form.Item name="is_overdue" label="逾期" valuePropName="checked"
+                tooltip="系统自动判断：应收款日期已过、未完结且未收清即为逾期">
+                <Checkbox disabled>逾期（自动）</Checkbox>
               </Form.Item>
             </Col>
             <Col span={6}>
@@ -895,10 +954,10 @@ export default function Contracts() {
         {importResult && (
           <div>
             <p>公司：{importResult.contracts?.company || importResult.payments?.company || '未知'}</p>
-            <p>合同导入：新增 <b style={{ color: '#52c41a' }}>{importResult.contracts?.imported || 0}</b> 条，
-              跳过 <b style={{ color: '#faad14' }}>{importResult.contracts?.skipped || 0}</b> 条</p>
-            <p>收款导入：新增 <b style={{ color: '#52c41a' }}>{importResult.payments?.imported || 0}</b> 条，
-              跳过 <b style={{ color: '#faad14' }}>{importResult.payments?.skipped || 0}</b> 条</p>
+            <p>合同导入：新增 <b style={{ color: '#2E8B57' }}>{importResult.contracts?.imported || 0}</b> 条，
+              跳过 <b style={{ color: '#B8860B' }}>{importResult.contracts?.skipped || 0}</b> 条</p>
+            <p>收款导入：新增 <b style={{ color: '#2E8B57' }}>{importResult.payments?.imported || 0}</b> 条，
+              跳过 <b style={{ color: '#B8860B' }}>{importResult.payments?.skipped || 0}</b> 条</p>
             {(() => {
               const allErrors = [
                 ...(importResult.contracts?.errors || []).map((e: any) => ({ ...e, type: '合同' })),
@@ -907,10 +966,10 @@ export default function Contracts() {
               if (allErrors.length > 0) {
                 return (
                   <>
-                    <p style={{ color: '#ff4d4f' }}>错误 {allErrors.length} 条：</p>
+                    <p style={{ color: '#C9483B' }}>错误 {allErrors.length} 条：</p>
                     <div style={{ maxHeight: 200, overflow: 'auto', background: '#fafafa', padding: 8 }}>
                       {allErrors.map((e: any, i: number) => (
-                        <div key={i} style={{ color: '#ff4d4f', fontSize: 12 }}>
+                        <div key={i} style={{ color: '#C9483B', fontSize: 12 }}>
                           [{e.type}] 第 {e.row} 行：{e.error}
                         </div>
                       ))}
@@ -1023,7 +1082,7 @@ export default function Contracts() {
             <>
               {regSalesInvoices.length > 0 && (
                 <div style={{ marginBottom: 12, padding: 8, background: '#f6ffed', borderRadius: 4, fontSize: 12 }}>
-                  <div style={{ marginBottom: 4, fontWeight: 'bold', color: '#52c41a' }}>已开票记录 ({regSalesInvoices.length}批)：</div>
+                  <div style={{ marginBottom: 4, fontWeight: 'bold', color: '#2E8B57' }}>已开票记录 ({regSalesInvoices.length}批)：</div>
                   {regSalesInvoices.map((inv, i) => (
                     <div key={inv.id} style={{ marginLeft: 8 }}>
                       第{i+1}批：{inv.invoice_date} | ¥{(inv.invoice_amount||0).toLocaleString(undefined,{minimumFractionDigits:2})} | {inv.invoice_number || '无票号'}
@@ -1032,7 +1091,7 @@ export default function Contracts() {
                   <div style={{ marginTop: 4, fontWeight: 'bold' }}>
                     已开票合计：¥{regSalesInvoices.reduce((s, r) => s + (r.invoice_amount||0), 0).toLocaleString(undefined,{minimumFractionDigits:2})}
                     {' / '}合同总额：¥{(regContract?.contract_amount||0).toLocaleString(undefined,{minimumFractionDigits:2})}
-                    {' / '}剩余未开：<span style={{ color: '#fa8c16' }}>¥{Math.max(0, (regContract?.contract_amount||0) - regSalesInvoices.reduce((s, r) => s + (r.invoice_amount||0), 0)).toLocaleString(undefined,{minimumFractionDigits:2})}</span>
+                    {' / '}剩余未开：<span style={{ color: '#C77C1E' }}>¥{Math.max(0, (regContract?.contract_amount||0) - regSalesInvoices.reduce((s, r) => s + (r.invoice_amount||0), 0)).toLocaleString(undefined,{minimumFractionDigits:2})}</span>
                   </div>
                 </div>
               )}
@@ -1107,8 +1166,8 @@ export default function Contracts() {
             </Space>
             {quickInvoicedTotal > 0 && (
               <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>
-                已开票：<span style={{ color: '#1677ff' }}>¥{quickInvoicedTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                {'  '}剩余未开：<span style={{ color: '#fa8c16' }}>¥{Math.max(0, (quickInvoiceContract.contract_amount || 0) - quickInvoicedTotal).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                已开票：<span style={{ color: '#3A6EA5' }}>¥{quickInvoicedTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                {'  '}剩余未开：<span style={{ color: '#C77C1E' }}>¥{Math.max(0, (quickInvoiceContract.contract_amount || 0) - quickInvoicedTotal).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
               </div>
             )}
           </div>

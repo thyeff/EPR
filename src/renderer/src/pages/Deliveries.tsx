@@ -40,12 +40,12 @@ export default function Deliveries() {
     if (!c) return
     // 查询已发货记录计算剩余
     window.api.getDeliveryRecords(contractId).then((records: DeliveryRecord[]) => {
-      const shippedQty = records.filter(r => r.status === 'shipped' || r.status === 'arrived')
-        .reduce((s, r) => s + (r.quantity || 0), 0)
-      const remain = (c.quantity || 0) - shippedQty
+      const shipped = records.filter(r => r.status === 'shipped' || r.status === 'arrived')
+      const remain = (c.quantity || 0) - shipped.reduce((s, r) => s + (r.quantity || 0), 0)
+      const remainBarrels = (c.barrels || 0) - shipped.reduce((s, r) => s + (r.barrels || 0), 0)
       form.setFieldsValue({
         quantity: remain > 0 ? Number(remain.toFixed(2)) : 0,
-        barrels: c.barrels || 0,
+        barrels: remainBarrels > 0 ? Number(remainBarrels.toFixed(2)) : 0,
         net_weight_per_barrel: c.net_weight_per_barrel || 0,
         requested_delivery_date: c.requested_delivery_date ? dayjs(c.requested_delivery_date) : null
       })
@@ -225,13 +225,13 @@ export default function Deliveries() {
           <Card size="small"><Statistic title="发货总量(kg)" value={summary.total} precision={2} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="待发货(kg)" value={summary.pending} precision={2} valueStyle={{ color: '#fa8c16' }} /></Card>
+          <Card size="small"><Statistic title="待发货(kg)" value={summary.pending} precision={2} valueStyle={{ color: '#C77C1E' }} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="已发货(kg)" value={summary.shipped} precision={2} valueStyle={{ color: '#1677ff' }} /></Card>
+          <Card size="small"><Statistic title="已发货(kg)" value={summary.shipped} precision={2} valueStyle={{ color: '#3A6EA5' }} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="已到货(kg)" value={summary.arrived} precision={2} valueStyle={{ color: '#52c41a' }} /></Card>
+          <Card size="small"><Statistic title="已到货(kg)" value={summary.arrived} precision={2} valueStyle={{ color: '#2E8B57' }} /></Card>
         </Col>
       </Row>
 

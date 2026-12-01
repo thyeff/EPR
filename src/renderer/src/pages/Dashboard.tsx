@@ -16,19 +16,20 @@ interface StatCardProps {
   suffix?: string
 }
 
-function StatCard({ icon, label, value, prefix, suffix }: StatCardProps) {
+function StatCard({ icon, label, value, prefix, suffix, alert }: StatCardProps & { alert?: boolean }) {
   return (
-    <div className="stat-card" role="button" tabIndex={0}>
+    <div className={`stat-card${alert ? ' stat-card-alert' : ''}`}>
       <div className="stat-card-icon">
         {icon}
       </div>
       <div className="stat-card-label">{label}</div>
       <div className="stat-card-value">
-        {prefix && <span style={{ fontSize: 18, fontWeight: 500, color: '#A1A1A6', marginRight: 2 }}>{prefix}</span>}
-        {typeof value === 'number' ? value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : value}
-        {suffix && <span style={{ fontSize: 16, fontWeight: 500, color: '#A1A1A6', marginLeft: 4 }}>{suffix}</span>}
+        {prefix && <span style={{ fontSize: 16, fontWeight: 500, color: '#A1A1A6', marginRight: 2 }}>{prefix}</span>}
+        {typeof value === 'number'
+          ? value.toLocaleString(undefined, prefix ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 })
+          : value}
+        {suffix && <span style={{ fontSize: 14, fontWeight: 500, color: '#A1A1A6', marginLeft: 4 }}>{suffix}</span>}
       </div>
-      <div className="stat-card-trend">实时数据</div>
     </div>
   )
 }
@@ -82,7 +83,7 @@ export default function Dashboard() {
       render: (v: string) => {
         if (!v) return '-'
         const days = dayjs().diff(dayjs(v), 'day')
-        return <span style={{ fontWeight: days > 0 ? 600 : 400 }}>{v}{days > 0 ? ` (逾期${days}天)` : ''}</span>
+        return <span style={{ fontWeight: days > 0 ? 600 : 400, color: days > 0 ? 'var(--danger)' : undefined }}>{v}{days > 0 ? ` (逾期${days}天)` : ''}</span>
       }
     },
     { title: '合同款（元）', dataIndex: 'contract_amount', width: 130, align: 'right' as const,
@@ -93,7 +94,7 @@ export default function Dashboard() {
       render: (_: any, r: any) => {
         const v = (r.contract_amount || 0) - (r.paid_amount || 0)
         return v > 0
-          ? <span style={{ color: '#fa8c16', fontVariantNumeric: 'tabular-nums' }}>¥{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+          ? <span style={{ color: '#C77C1E', fontVariantNumeric: 'tabular-nums' }}>¥{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
           : <span style={{ color: '#2C2C2E', fontVariantNumeric: 'tabular-nums' }}>¥0.00</span>
       }
     }
@@ -113,14 +114,12 @@ export default function Dashboard() {
 
   return (
     <div>
-      {/* Welcome Header */}
-      <div className="page-header" style={{ marginBottom: 28 }}>
-        <h2>你好{currentCompany ? `，${currentCompany.name}` : ''}</h2>
-        <p>今天是 {today}，星期{weekday}。以下是您的业务概览。</p>
-      </div>
-
-      {/* Refresh button */}
-      <div style={{ marginBottom: 20 }}>
+      {/* Welcome Header：刷新按钮放到右侧，少占一行 */}
+      <div className="page-header">
+        <div>
+          <h2>你好{currentCompany ? `，${currentCompany.name}` : ''}</h2>
+          <p>今天是 {today}，星期{weekday}。以下是您的业务概览。</p>
+        </div>
         <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>
           刷新数据
         </Button>
@@ -144,12 +143,14 @@ export default function Dashboard() {
           label="逾期数量"
           value={stats.overdueCount ?? 0}
           suffix="笔"
+          alert={(stats.overdueCount ?? 0) > 0}
         /></div>
         <div style={{ '--i': 2 } as React.CSSProperties}><StatCard
           icon={<FundOutlined />}
           label="逾期金额"
           value={stats.overdueAmount ?? 0}
           prefix="¥"
+          alert={(stats.overdueAmount ?? 0) > 0}
         /></div>
         <div style={{ '--i': 3 } as React.CSSProperties}><StatCard
           icon={<FileTextOutlined />}
@@ -175,8 +176,6 @@ export default function Dashboard() {
         @media (max-width: 600px) {
           .stat-grid { grid-template-columns: 1fr !important; }
         }
-        .overdue-row { background: rgba(0,0,0,0.02) !important; }
-        .overdue-row:hover > td { background: rgba(0,0,0,0.04) !important; }
         @keyframes spin { to { transform: rotate(360deg); } }
       `}</style>
 
@@ -213,7 +212,7 @@ export default function Dashboard() {
                 <WarningOutlined />
                 逾期合同
                 {stats.overdueContracts?.length > 0 && (
-                  <Tag style={{ marginLeft: 4, borderRadius: 4, background: '#1D1D1F', color: '#fff', border: 'none' }}>
+                  <Tag color="error" style={{ marginLeft: 4, borderRadius: 4 }}>
                     {stats.overdueContracts.length}
                   </Tag>
                 )}

@@ -27,6 +27,12 @@
   --primary-soft-hover: rgba(17, 17, 19, 0.10);
   --primary-ring: rgba(17, 17, 19, 0.12);
 
+  /* 状态色（低饱和，与主题 token 一致） */
+  --danger: #C9483B;
+  --danger-soft: rgba(201, 72, 59, 0.10);
+  --success: #2E8B57;
+  --warning: #C77C1E;
+
   /* ========== Background layers (clear separation) ========== */
   --bg-canvas: #FAFAFA;          /* page background — deepest */
   --bg-elevated: #F5F5F7;        /* sidebar, table header, chip bg */
@@ -96,7 +102,7 @@ html, body, #root {
   margin: 0;
   padding: 0;
   font-family: var(--font-sans);
-  background: var(--bg-canvas);
+  background: transparent;
   color: var(--text-primary);
   font-size: 14px;
   line-height: 1.5;
@@ -108,15 +114,14 @@ html, body, #root {
 .app-window-shell {
   width: 100vw;
   height: 100vh;
+  display: flex;
+  flex-direction: column;
   background: var(--bg-canvas);
   border-radius: var(--radius-lg);
   overflow: hidden;
-  /* 精致窗口边框：外描边 + 外发光阴影 + 内高光 */
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.12),
-    0 24px 48px rgba(0, 0, 0, 0.12),
-    0 8px 16px rgba(0, 0, 0, 0.06),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+  /* 精致窗口边框：外描边 + 内高光 */
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
   position: relative;
   transition: border-radius 0.25s cubic-bezier(0.25, 0.1, 0.25, 1),
               box-shadow 0.25s cubic-bezier(0.25, 0.1, 0.25, 1);
@@ -138,6 +143,7 @@ html, body, #root {
   display: flex;
   align-items: stretch;
   width: 100%;
+  height: 38px;
   position: relative;
   z-index: 20;
   /* 使用不透明背景替代 backdrop-filter，避免 Select 交互时整个标题栏区域重绘卡顿 */
@@ -145,6 +151,17 @@ html, body, #root {
   border-bottom: 1px solid var(--border-subtle);
   user-select: none;
   flex-shrink: 0;
+}
+.app-titlebar-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+.app-titlebar-subtitle {
+  font-size: 12px;
+  color: var(--text-quaternary);
+  font-weight: 500;
 }
 /* 可拖拽区域 */
 .drag-region {
@@ -219,90 +236,76 @@ html, body, #root {
 .win-ctrl-btn:hover {
   background: rgba(0, 0, 0, 0.06);
   color: var(--text-primary);
-  transform: scale(1.05);
 }
 .win-ctrl-btn:active {
   background: rgba(0, 0, 0, 0.12);
-  transform: scale(0.92);
 }
 /* 关闭按钮：hover 变红（浏览器标准） */
 .win-ctrl-close:hover {
   background: #E81123 !important;
   color: #fff !important;
-  transform: scale(1.05);
 }
 .win-ctrl-close:active {
   background: #C40F1F !important;
-  transform: scale(0.92);
 }
 
-/* ========== 路由切换流动动画 ========== */
+/* ========== 路由切换：轻柔淡入 + 微上浮（3.0 缩短时长，减少位移，切换更跟手） ========== */
 .page-transition {
-  animation: pageSlideIn 0.45s cubic-bezier(0.22, 0.61, 0.36, 1) both;
-  will-change: transform, opacity;
-}
-.page-transition.page-transition-entering {
-  /* 进入中：重新触发动画（由 key 切换触发） */
+  animation: pageFadeIn 0.22s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 
-@keyframes pageSlideIn {
+@keyframes pageFadeIn {
   0% {
     opacity: 0;
-    transform: translateX(24px) translateY(4px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0) translateY(0);
-  }
-}
-
-/* 侧栏进入动画（首屏） */
-.app-sider {
-  animation: slideInLeft 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) both;
-  background: var(--bg-sidebar) !important;
-  border-right: 1px solid var(--border-subtle) !important;
-}
-@keyframes slideInLeft {
-  0% {
-    opacity: 0;
-    transform: translateX(-16px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-/* 统计卡错落入场 */
-.stat-card {
-  animation: cardSlideUp 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) both;
-  animation-delay: calc(var(--i, 0) * 70ms + 100ms);
-}
-@keyframes cardSlideUp {
-  0% {
-    opacity: 0;
-    transform: translateY(20px) scale(0.98);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-/* 内容区卡片容器入场 */
-.section-card {
-  animation: sectionSlideUp 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) both;
-  animation-delay: 320ms;
-}
-@keyframes sectionSlideUp {
-  0% {
-    opacity: 0;
-    transform: translateY(16px);
+    transform: translateY(6px);
   }
   100% {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* 侧栏：首屏不再滑入，避免每次启动时晃动 */
+.app-sider {
+  background: var(--bg-sidebar) !important;
+  border-right: 1px solid var(--border-subtle) !important;
+}
+
+/* 统计卡错落入场（缩短延迟，整体 0.4s 内完成） */
+.stat-card {
+  animation: cardSlideUp 0.32s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+@keyframes cardSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 内容区卡片容器入场 */
+.section-card {
+  animation: sectionSlideUp 0.32s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  animation-delay: 120ms;
+}
+@keyframes sectionSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 系统开启"减少动画"时关闭入场动画 */
+@media (prefers-reduced-motion: reduce) {
+  .page-transition, .stat-card, .section-card { animation: none !important; }
 }
 
 /* ========== 滚动渐入（通过 IntersectionObserver 驱动） ========== */
@@ -578,10 +581,10 @@ body.app-loading::before {
 }
 
 .ant-table-tbody > tr.overdue-row > td {
-  background: rgba(0, 0, 0, 0.018) !important;
+  background: rgba(201, 72, 59, 0.045) !important;
 }
 .ant-table-tbody > tr.overdue-row:hover > td {
-  background: rgba(0, 0, 0, 0.04) !important;
+  background: rgba(201, 72, 59, 0.08) !important;
 }
 
 /* 行点击选中样式（不使用左侧勾选列） */
@@ -811,7 +814,22 @@ body.app-loading::before {
   border-radius: var(--radius-sm) !important;
   border-color: var(--border) !important;
   padding: 0 12px !important;
+  height: 36px !important;
+  font-size: 13.5px !important;
   transition: border-color 0.25s ease, box-shadow 0.25s ease !important;
+  box-shadow: none !important;
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  display: flex !important;
+  align-items: center !important;
+}
+.ant-input-affix-wrapper > .ant-input {
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  height: auto !important;
+  font-size: inherit !important;
 }
 .ant-input-affix-wrapper:hover { border-color: var(--primary-light) !important; }
 .ant-input-affix-wrapper-focused {
@@ -1266,76 +1284,75 @@ h1.ant-typography, h2.ant-typography, h3.ant-typography, h4.ant-typography, h5.a
 /* Dashboard stat card */
 .stat-card {
   border-radius: var(--radius-md);
-  padding: 22px;
+  padding: 20px 22px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-xs);
-  cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.25, 0.1, 0.25, 1);
+  cursor: default;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
   position: relative;
   overflow: hidden;
 }
 .stat-card:hover {
-  box-shadow: var(--shadow-md);
-  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
   border-color: var(--border);
 }
+/* 状态色：逾期类卡片数字用警示色，非零时才着色 */
+.stat-card.stat-card-alert .stat-card-value { color: var(--danger); }
 .stat-card-icon {
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 19px;
-  margin-bottom: 16px;
+  font-size: 17px;
+  margin-bottom: 14px;
   background: var(--bg-elevated);
   color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
 }
+.stat-card.stat-card-alert .stat-card-icon { background: var(--danger-soft); color: var(--danger); }
 .stat-card-label {
   font-size: 12.5px;
   color: var(--text-tertiary);
   font-weight: 500;
   margin-bottom: 6px;
-  letter-spacing: 0.01em;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 .stat-card-value {
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
   line-height: 1.2;
-}
-.stat-card-trend {
-  font-size: 11px;
-  margin-top: 10px;
-  color: var(--text-quaternary);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* Welcome header */
-.page-header { margin-bottom: 28px; }
+.page-header {
+  margin-bottom: 24px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
 .page-header h2 {
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
   margin: 0 0 4px 0;
 }
 .page-header p {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--text-tertiary);
   margin: 0;
 }
+
+/* 表格：日期、编号、客户名不折行，表格本身可横向滚动 */
+.ant-table-thead > tr > th,
+.ant-table-tbody > tr > td,
+.ant-table-summary td { white-space: nowrap; }
 
 /* Section wrapper */
 .section-card {

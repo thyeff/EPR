@@ -7,13 +7,14 @@ import App from './App'
 import 'antd/dist/reset.css'
 import './styles/global.css'
 
+// 3.0 主题：黑白主调 + 低饱和的状态色（成功/提醒/警示），保证"逾期"等状态一眼可辨
 const monochromeTheme = {
   token: {
     colorPrimary: '#111113',
-    colorInfo: '#111113',
-    colorSuccess: '#111113',
-    colorWarning: '#8E8E93',
-    colorError: '#111113',
+    colorInfo: '#3A6EA5',
+    colorSuccess: '#2E8B57',
+    colorWarning: '#C77C1E',
+    colorError: '#C9483B',
     colorLink: '#111113',
     colorTextBase: '#111113',
     colorText: '#111113',
@@ -279,16 +280,6 @@ const monochromeTheme = {
     },
     Steps: {
       colorPrimary: '#111113',
-    },
-    Alert: {
-      colorInfoBg: 'rgba(17,17,19,0.04)',
-      colorInfoBorder: 'rgba(17,17,19,0.08)',
-      colorSuccessBg: 'rgba(17,17,19,0.04)',
-      colorSuccessBorder: 'rgba(17,17,19,0.08)',
-      colorWarningBg: 'rgba(110,110,115,0.08)',
-      colorWarningBorder: 'rgba(110,110,115,0.12)',
-      colorErrorBg: 'rgba(0,0,0,0.04)',
-      colorErrorBorder: 'rgba(0,0,0,0.08)',
     },
     Progress: {
       defaultColor: '#111113',
