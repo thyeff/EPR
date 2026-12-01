@@ -1,4 +1,11 @@
 export interface Api {
+  // 窗口控制（自绘标题栏）
+  windowControls: {
+    minimize: () => void
+    toggleMaximize: () => void
+    close: () => void
+    onMaximized: (cb: (v: boolean) => void) => () => void
+  }
   // 公司
   getCompanies: () => Promise<any[]>
   // 客户

@@ -41,6 +41,7 @@ export default function PurchaseReceipts() {
   const [purchases, setPurchases] = useState<Purchase[]>([])
   const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
+  const [batchNo, setBatchNo] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [dateRange, setDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>([dayjs().startOf('month'), dayjs().endOf('month')])
   const [modalOpen, setModalOpen] = useState(false)
@@ -64,7 +65,7 @@ export default function PurchaseReceipts() {
       const remain = (p.quantity || 0) - receivedQty
       form.setFieldsValue({
         received_quantity: remain > 0 ? Number(remain.toFixed(2)) : 0,
-        received_barrels: p.barrels || 0,
+        received_barrels: (p.net_weight_per_barrel || 0) > 0 ? Number((Math.max(0, remain) / p.net_weight_per_barrel).toFixed(2)) : 0,
         net_weight_per_barrel: p.net_weight_per_barrel || 0
       })
     })
@@ -103,16 +104,10 @@ export default function PurchaseReceipts() {
 
   useEffect(() => { load() }, [currentCompany])
 
-  // 统计卡片
-  const batchCount = data.length
-  const totalQty = data.reduce((s, r) => s + (r.received_quantity || 0), 0)
-  const totalBarrels = data.reduce((s, r) => s + (r.received_barrels || 0), 0)
-  const passCount = data.filter(r => r.qc_result === 'pass').length
-  const pendingCount = data.filter(r => r.status === 'pending').length
-
   // 客户端筛选
   const filtered = data.filter(r => {
     if (statusFilter !== 'all' && r.status !== statusFilter) return false
+    if (batchNo && !(r.batch_no || '').toLowerCase().includes(batchNo.toLowerCase())) return false
     if (dateRange) {
       if (!r.receipt_date) return false
       const d = dayjs(r.receipt_date)
@@ -126,6 +121,13 @@ export default function PurchaseReceipts() {
     }
     return true
   })
+
+  // 统计卡片：与表格同口径（按当前筛选）
+  const batchCount = filtered.length
+  const totalQty = filtered.reduce((s, r) => s + Number(r.received_quantity || 0), 0)
+  const totalBarrels = filtered.reduce((s, r) => s + Number(r.received_barrels || 0), 0)
+  const passCount = filtered.filter(r => r.qc_result === 'pass').length
+  const pendingCount = filtered.filter(r => r.status === 'pending').length
 
   const handleAdd = () => {
     setEditing(null)
@@ -247,26 +249,27 @@ export default function PurchaseReceipts() {
           <Card size="small"><Statistic title="收货批次" value={batchCount} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="收货总量(公斤)" value={totalQty} precision={2} valueStyle={{ color: '#1677ff' }} /></Card>
+          <Card size="small"><Statistic title="收货总量(公斤)" value={totalQty} precision={2} valueStyle={{ color: '#3A6EA5' }} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="收货总量(桶)" value={totalBarrels} precision={2} valueStyle={{ color: '#1677ff' }} /></Card>
+          <Card size="small"><Statistic title="收货总量(桶)" value={totalBarrels} precision={2} valueStyle={{ color: '#3A6EA5' }} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="待确认数" value={pendingCount} valueStyle={{ color: '#fa8c16' }} /></Card>
+          <Card size="small"><Statistic title="待确认数" value={pendingCount} valueStyle={{ color: '#C77C1E' }} /></Card>
         </Col>
       </Row>
 
       <Space style={{ marginBottom: 16 }} wrap>
-        <Input prefix={<SearchOutlined />} placeholder="搜索采购单号/供应商/品名" value={keyword}
-          onChange={e => setKeyword(e.target.value)} style={{ width: 260 }} allowClear />
+        <RangePicker value={dateRange} onChange={(v) => setDateRange(v as any)} />
         <Select value={statusFilter} onChange={setStatusFilter} style={{ width: 120 }}
           options={[
             { label: '全部', value: 'all' },
             { label: '待确认', value: 'pending' },
             { label: '已确认', value: 'confirmed' }
           ]} />
-        <RangePicker value={dateRange} onChange={(v) => setDateRange(v as any)} />
+        <Input prefix={<SearchOutlined />} placeholder="采购单号/供应商/品名/批次号" value={keyword}
+          onChange={e => setKeyword(e.target.value)} style={{ width: 260 }} allowClear />
+        <Input placeholder="批次号" value={batchNo} onChange={e => setBatchNo(e.target.value)} style={{ width: 140 }} allowClear />
         <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>新增收货</Button>
         <Button icon={<ReloadOutlined />} loading={loading} onClick={load}>刷新</Button>
       </Space>
@@ -347,7 +350,7 @@ export default function PurchaseReceipts() {
                 <InputNumber style={{ width: '100%' }} precision={2} min={0} placeholder="桶"
                   onChange={(v) => {
                     const nw = form.getFieldValue('net_weight_per_barrel')
-                    if (nw) form.setFieldValue('received_quantity', Number(Number(v || 0) * Number(nw)).toFixed(2))
+                    if (nw) form.setFieldValue('received_quantity', Number((Number(v || 0) * Number(nw)).toFixed(2)))
                   }} />
               </Form.Item>
             </Col>
@@ -356,7 +359,7 @@ export default function PurchaseReceipts() {
                 <InputNumber style={{ width: '100%' }} precision={2} min={0} placeholder="公斤/桶"
                   onChange={(v) => {
                     const b = form.getFieldValue('received_barrels')
-                    if (b) form.setFieldValue('received_quantity', Number(Number(b) * Number(v || 0)).toFixed(2))
+                    if (b) form.setFieldValue('received_quantity', Number((Number(b) * Number(v || 0)).toFixed(2)))
                   }} />
               </Form.Item>
             </Col>

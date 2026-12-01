@@ -2,7 +2,7 @@ appId: com.mini-erp.app
 productName: 化工贸易应收管理系统
 directories:
   buildResources: build
-  output: e:/D01/1/EPR_build_output
+  output: C:/Users/13706/Desktop/mini-erp/安装包
 npmRebuild: false
 # 注意：不要再用 afterPack 钩子往 appOutDir 写 portable.tag
 # nsis 与 portable 共用同一个 win-unpacked，标记会被打进安装包 → 安装版被误判为便携版

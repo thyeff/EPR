@@ -13,7 +13,7 @@ let dataDir: string
 let dbPath: string
 
 // 数据库版本号，每次 schema 变更递增
-const DB_VERSION = 14
+const DB_VERSION = 16
 
 export function initDatabase(): void {
   // 便携版检测：electron-builder 的便携版启动器会注入 PORTABLE_EXECUTABLE_DIR（= 便携 exe 所在目录）
@@ -54,10 +54,11 @@ export function initDatabase(): void {
     } catch (e) {
       console.error('备份失败:', e)
     }
-    // 执行迁移
-    runMigrations(oldVersion)
-    // 更新版本号
-    db.prepare('INSERT OR REPLACE INTO db_meta (key, value) VALUES (?, ?)').run('version', String(DB_VERSION))
+    // 执行迁移：迁移与版本号写入放在同一事务，中途失败整体回滚，下次启动可安全重跑
+    db.transaction(() => {
+      runMigrations(oldVersion)
+      db.prepare('INSERT OR REPLACE INTO db_meta (key, value) VALUES (?, ?)').run('version', String(DB_VERSION))
+    })()
     console.log(`数据库已从 v${oldVersion} 升级到 v${DB_VERSION}`)
   }
 
@@ -68,6 +69,7 @@ export function initDatabase(): void {
 
   // 启动时同步所有合同的发货/到货日期（修复历史数据）
   syncAllContractsDeliveryStatus()
+  syncAllContractsPaymentStatus()
 }
 
 // 确保 customers/products/suppliers 的 code 唯一索引存在（迁移完成后再创建，避免旧库无 code 列时报错）
@@ -360,6 +362,70 @@ function runMigrations(fromVersion: number): void {
     }
   }
 
+  // v15: 合同产品明细表（一个合同可含多个规格）
+  if (fromVersion < 15) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS contract_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        contract_id INTEGER NOT NULL,
+        product_id INTEGER,
+        spec TEXT DEFAULT '',
+        maker TEXT DEFAULT '',
+        supply_unit TEXT DEFAULT 'kg',
+        barrels REAL DEFAULT 0,
+        net_weight_per_barrel REAL DEFAULT 0,
+        quantity REAL DEFAULT 0,
+        unit_price_per_kg REAL DEFAULT 0,
+        unit_price_per_barrel REAL DEFAULT 0,
+        product_amount REAL DEFAULT 0,
+        note TEXT DEFAULT '',
+        sort_order INTEGER DEFAULT 0,
+        FOREIGN KEY (contract_id) REFERENCES contracts(id)
+      )
+    `)
+    db.exec('CREATE INDEX IF NOT EXISTS idx_contract_items_contract ON contract_items(contract_id)')
+    // 已有合同补一条明细，保证明细与合同头一致
+    db.exec(`
+      INSERT INTO contract_items (contract_id, product_id, spec, supply_unit, barrels, net_weight_per_barrel, quantity, unit_price_per_kg, unit_price_per_barrel, product_amount, sort_order)
+      SELECT c.id, c.product_id, COALESCE(p.spec, ''), COALESCE(c.supply_unit, 'kg'),
+             COALESCE(c.barrels, 0), COALESCE(c.net_weight_per_barrel, 0), COALESCE(c.quantity, 0),
+             COALESCE(c.unit_price_per_kg, 0), COALESCE(c.unit_price_per_barrel, 0), COALESCE(c.product_amount, 0), 0
+      FROM contracts c
+      LEFT JOIN products p ON c.product_id = p.id
+      WHERE NOT EXISTS (SELECT 1 FROM contract_items ci WHERE ci.contract_id = c.id)
+    `)
+  }
+
+  // v16: 采购单明细表（一张采购单可含多个产品）
+  if (fromVersion < 16) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS purchase_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_id INTEGER NOT NULL,
+        product_id INTEGER,
+        supply_unit TEXT DEFAULT 'kg',
+        barrels REAL DEFAULT 0,
+        net_weight_per_barrel REAL DEFAULT 0,
+        quantity REAL DEFAULT 0,
+        unit_price REAL DEFAULT 0,
+        unit_price_per_barrel REAL DEFAULT 0,
+        product_amount REAL DEFAULT 0,
+        note TEXT DEFAULT '',
+        sort_order INTEGER DEFAULT 0,
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id)
+      )
+    `)
+    db.exec('CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase ON purchase_items(purchase_id)')
+    db.exec(`
+      INSERT INTO purchase_items (purchase_id, product_id, supply_unit, barrels, net_weight_per_barrel, quantity, unit_price, unit_price_per_barrel, product_amount, sort_order)
+      SELECT pu.id, pu.product_id, COALESCE(pu.supply_unit, 'kg'),
+             COALESCE(pu.barrels, 0), COALESCE(pu.net_weight_per_barrel, 0), COALESCE(pu.quantity, 0),
+             COALESCE(pu.unit_price, 0), COALESCE(pu.unit_price_per_barrel, 0), COALESCE(pu.product_amount, 0), 0
+      FROM purchases pu
+      WHERE NOT EXISTS (SELECT 1 FROM purchase_items pi WHERE pi.purchase_id = pu.id)
+    `)
+  }
+
 }
 
 function createTables(): void {
@@ -441,6 +507,24 @@ function createTables(): void {
       FOREIGN KEY (company_id) REFERENCES companies(id),
       FOREIGN KEY (customer_id) REFERENCES customers(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS contract_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      contract_id INTEGER NOT NULL,
+      product_id INTEGER,
+      spec TEXT DEFAULT '',
+      maker TEXT DEFAULT '',
+      supply_unit TEXT DEFAULT 'kg',
+      barrels REAL DEFAULT 0,
+      net_weight_per_barrel REAL DEFAULT 0,
+      quantity REAL DEFAULT 0,
+      unit_price_per_kg REAL DEFAULT 0,
+      unit_price_per_barrel REAL DEFAULT 0,
+      product_amount REAL DEFAULT 0,
+      note TEXT DEFAULT '',
+      sort_order INTEGER DEFAULT 0,
+      FOREIGN KEY (contract_id) REFERENCES contracts(id)
     );
 
     CREATE TABLE IF NOT EXISTS payment_records (
@@ -574,6 +658,22 @@ function createTables(): void {
       FOREIGN KEY (company_id) REFERENCES companies(id),
       FOREIGN KEY (supplier_id) REFERENCES suppliers(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS purchase_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purchase_id INTEGER NOT NULL,
+      product_id INTEGER,
+      supply_unit TEXT DEFAULT 'kg',
+      barrels REAL DEFAULT 0,
+      net_weight_per_barrel REAL DEFAULT 0,
+      quantity REAL DEFAULT 0,
+      unit_price REAL DEFAULT 0,
+      unit_price_per_barrel REAL DEFAULT 0,
+      product_amount REAL DEFAULT 0,
+      note TEXT DEFAULT '',
+      sort_order INTEGER DEFAULT 0,
+      FOREIGN KEY (purchase_id) REFERENCES purchases(id)
     );
 
     CREATE TABLE IF NOT EXISTS purchase_payments (
@@ -822,6 +922,60 @@ export function deleteProduct(id: number): void {
 }
 
 // ==================== 合同 ====================
+// 给合同附加产品明细
+function attachItems(list: Contract[]): Contract[] {
+  if (list.length === 0) return list
+  const ids = list.map(c => c.id)
+  const placeholders = ids.map(() => '?').join(',')
+  const items = db.prepare(`SELECT ci.*, p.name as product_name
+    FROM contract_items ci LEFT JOIN products p ON ci.product_id = p.id
+    WHERE ci.contract_id IN (${placeholders}) ORDER BY ci.sort_order, ci.id`).all(...ids) as any[]
+  const map = new Map<number, any[]>()
+  items.forEach(it => {
+    if (!map.has(it.contract_id)) map.set(it.contract_id, [])
+    map.get(it.contract_id)!.push(it)
+  })
+  list.forEach(c => { c.items = map.get(c.id) || [] })
+  return list
+}
+
+// 保存明细并把汇总值写回合同头，保证下游（发货/开票/报表）仍按合同级读取
+function saveContractItems(contractId: number, items: any[]): void {
+  db.prepare('DELETE FROM contract_items WHERE contract_id = ?').run(contractId)
+  if (!items || items.length === 0) return
+  const stmt = db.prepare(`INSERT INTO contract_items
+    (contract_id, product_id, spec, maker, supply_unit, barrels, net_weight_per_barrel, quantity, unit_price_per_kg, unit_price_per_barrel, product_amount, note, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  items.forEach((it, i) => {
+    stmt.run(contractId, it.product_id || null, it.spec || '', it.maker || '', it.supply_unit || 'kg',
+      Number(it.barrels) || 0, Number(it.net_weight_per_barrel) || 0, Number(it.quantity) || 0,
+      Number(it.unit_price_per_kg) || 0, Number(it.unit_price_per_barrel) || 0, Number(it.product_amount) || 0,
+      it.note || '', i)
+  })
+
+  const agg = db.prepare(`SELECT COUNT(*) as cnt,
+      COALESCE(SUM(barrels),0) as barrels,
+      COALESCE(SUM(quantity),0) as quantity,
+      COALESCE(SUM(product_amount),0) as product_amount
+    FROM contract_items WHERE contract_id = ?`).get(contractId) as any
+  const head = db.prepare('SELECT product_id, supply_unit, freight, packaging_fee, discount, other_fee FROM contracts WHERE id = ?').get(contractId) as any
+  const first = db.prepare('SELECT product_id, supply_unit FROM contract_items WHERE contract_id = ? ORDER BY sort_order, id LIMIT 1').get(contractId) as any
+  if (!head || !first) return
+  const productAmount = Number(agg.product_amount) || 0
+  const quantity = Number(agg.quantity) || 0
+  const barrels = Number(agg.barrels) || 0
+  const contractAmount = productAmount + (Number(head.freight) || 0) + (Number(head.packaging_fee) || 0)
+    - (Number(head.discount) || 0) + (Number(head.other_fee) || 0)
+  db.prepare(`UPDATE contracts SET product_id = ?, supply_unit = ?, barrels = ?, quantity = ?,
+      net_weight_per_barrel = ?, unit_price_per_kg = ?, unit_price_per_barrel = ?,
+      product_amount = ?, contract_amount = ? WHERE id = ?`).run(
+    first.product_id, first.supply_unit || 'kg', barrels, quantity,
+    barrels > 0 ? quantity / barrels : 0,
+    quantity > 0 ? productAmount / quantity : 0,
+    barrels > 0 ? productAmount / barrels : 0,
+    productAmount, contractAmount, contractId)
+}
+
 export function getContracts(filter: ContractFilter): Contract[] {
   let sql = `SELECT c.*, cu.name as customer_name, p.name as product_name
     FROM contracts c
@@ -907,15 +1061,17 @@ export function getContracts(filter: ContractFilter): Contract[] {
       }
     })
   }
-  return list
+  return attachItems(list)
 }
 
 export function getContractById(id: number): Contract | undefined {
-  return db.prepare(`SELECT c.*, cu.name as customer_name, p.name as product_name
+  const c = db.prepare(`SELECT c.*, cu.name as customer_name, p.name as product_name
     FROM contracts c
     LEFT JOIN customers cu ON c.customer_id = cu.id
     LEFT JOIN products p ON c.product_id = p.id
     WHERE c.id = ?`).get(id) as Contract | undefined
+  if (c) attachItems([c])
+  return c
 }
 
 export function addContract(data: Omit<Contract, 'id' | 'create_time' | 'customer_name' | 'product_name'>): Contract {
@@ -936,8 +1092,16 @@ export function addContract(data: Omit<Contract, 'id' | 'create_time' | 'custome
   const placeholders = cols.map(c => `@${c}`).join(', ')
   const params: any = {}
   cols.forEach(c => { params[c] = (data as any)[c] ?? null })
-  const info = db.prepare(`INSERT INTO contracts (${cols.join(', ')}) VALUES (${placeholders})`).run(params)
-  return getContractById(info.lastInsertRowid as number)!
+  // 合同头与明细同一事务，避免明细写入失败留下半截数据
+  const newId = db.transaction(() => {
+    const info = db.prepare(`INSERT INTO contracts (${cols.join(', ')}) VALUES (${placeholders})`).run(params)
+    const id = info.lastInsertRowid as number
+    if (Array.isArray((data as any).items) && (data as any).items.length > 0) {
+      saveContractItems(id, (data as any).items)
+    }
+    return id
+  })()
+  return getContractById(newId)!
 }
 
 export function updateContract(id: number, data: Partial<Contract>): void {
@@ -963,23 +1127,26 @@ export function updateContract(id: number, data: Partial<Contract>): void {
     'invoice_date', 'invoice_number', 'invoice_amount'
   ])
   const fields = allCols.filter(f => (data as any)[f] !== undefined && !protectedFields.has(f))
-  if (fields.length === 0) {
-    // 即使没有要更新的业务字段，也需同步开票汇总（避免标记完成时列表显示异常）
+  const hasItems = Array.isArray((data as any).items)
+  db.transaction(() => {
+    if (fields.length > 0) {
+      const sets = fields.map(f => `${f} = @${f}`).join(', ')
+      const params: any = { id }
+      fields.forEach(f => { params[f] = (data as any)[f] })
+      db.prepare(`UPDATE contracts SET ${sets} WHERE id = @id`).run(params)
+    }
+    if (hasItems) saveContractItems(id, (data as any).items)
+    // 重新同步开票汇总；其内部会一并重算收款状态与逾期
     syncContractInvoice(id)
-    return
-  }
-  const sets = fields.map(f => `${f} = @${f}`).join(', ')
-  const params: any = { id }
-  fields.forEach(f => { params[f] = (data as any)[f] })
-  db.prepare(`UPDATE contracts SET ${sets} WHERE id = @id`).run(params)
-  // 保存后重新同步批次开票汇总，确保合同表的开票字段与 sales_invoice_records 一致
-  syncContractInvoice(id)
+  })()
 }
 
 export function deleteContract(id: number): void {
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM payment_records WHERE contract_id = ?').run(id)
     db.prepare('DELETE FROM delivery_records WHERE contract_id = ?').run(id)
+    db.prepare('DELETE FROM sales_invoice_records WHERE contract_id = ?').run(id)
+    db.prepare('DELETE FROM contract_items WHERE contract_id = ?').run(id)
     db.prepare('DELETE FROM contracts WHERE id = ?').run(id)
   })
   tx()
@@ -1031,6 +1198,11 @@ export function getAllPaymentRecords(filter: { company_id?: number; date_from?: 
 }
 
 // 同步合同收款状态：累计已确认收款与合同款比较，并自动计算逾期
+function localToday(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 function syncContractPaymentStatus(contractId: number): void {
   const contract = db.prepare('SELECT contract_amount, payment_due_date, is_completed FROM contracts WHERE id = ?').get(contractId) as { contract_amount: number; payment_due_date: string; is_completed: number } | undefined
   if (!contract) return
@@ -1045,8 +1217,8 @@ function syncContractPaymentStatus(contractId: number): void {
   } else {
     paymentStatus = 'partial'
   }
-  // 自动计算逾期：未完结 + 应收款日期早于今天 + 未付清
-  const today = new Date().toISOString().slice(0, 10)
+  // 自动计算逾期：未完结 + 应收款日期早于今天 + 未付清（按本地日期，避免北京时间 0-8 点算成前一天）
+  const today = localToday()
   const shouldOverdue = contract.is_completed !== 1
     && contract.payment_due_date
     && contract.payment_due_date < today
@@ -1157,6 +1329,12 @@ export function syncAllContractsDeliveryStatus(): void {
   for (const { contract_id } of contractIds) {
     syncContractDeliveryStatus(contract_id)
   }
+}
+
+// 启动时重算全部合同的收款状态与逾期（到期日跨过后无人编辑也能显示逾期）
+function syncAllContractsPaymentStatus(): void {
+  const ids = db.prepare('SELECT id FROM contracts').all() as { id: number }[]
+  db.transaction(() => { ids.forEach(({ id }) => syncContractPaymentStatus(id)) })()
 }
 
 export function addDeliveryRecord(data: Omit<DeliveryRecord, 'id' | 'create_time' | 'contract_no' | 'customer_name'>): DeliveryRecord {
@@ -1297,8 +1475,14 @@ function syncContractInvoice(contractId: number): void {
   const row = db.prepare('SELECT COUNT(*) as cnt, COALESCE(SUM(invoice_amount),0) as total FROM sales_invoice_records WHERE contract_id = ?').get(contractId) as { cnt: number, total: number }
   const firstInvoice = db.prepare('SELECT invoice_date, invoice_number, payment_due_date FROM sales_invoice_records WHERE contract_id = ? ORDER BY invoice_date ASC LIMIT 1').get(contractId) as any
   const hasInvoice = row.cnt > 0
-  db.prepare('UPDATE contracts SET invoice_date = ?, invoice_number = ?, invoice_amount = ?, payment_due_date = ? WHERE id = ?')
-    .run(hasInvoice ? firstInvoice.invoice_date : '', hasInvoice ? firstInvoice.invoice_number : '', row.total, hasInvoice ? firstInvoice.payment_due_date : null, contractId)
+  db.prepare('UPDATE contracts SET invoice_date = ?, invoice_number = ?, invoice_amount = ? WHERE id = ?')
+    .run(hasInvoice ? firstInvoice.invoice_date : '', hasInvoice ? firstInvoice.invoice_number : '', row.total, contractId)
+  // 发票带了应收款日期才覆盖；没有时保留「应收款登记」手填的日期
+  if (hasInvoice && firstInvoice.payment_due_date) {
+    db.prepare('UPDATE contracts SET payment_due_date = ? WHERE id = ?').run(firstInvoice.payment_due_date, contractId)
+  }
+  // 应收款日期可能变化，逾期需要重算
+  syncContractPaymentStatus(contractId)
 }
 
 // ==================== 仪表盘统计 ====================
@@ -1306,17 +1490,18 @@ export function getDashboardStats(companyId?: number): any {
   // 用只读 transaction 包裹多次查询，减少 better-sqlite3 每条语句隐式事务的开销，
   // 让主进程尽快释放，避免选择公司时阻塞渲染进程的 IPC 请求
   return db.transaction(() => {
-    const cFilter = companyId ? `WHERE c.company_id = ${companyId}` : ''
-    const cFilter2 = companyId ? `WHERE company_id = ${companyId}` : ''
+    const cid = Number(companyId) || 0
+    const cFilter = cid ? `WHERE c.company_id = ${cid}` : ''
+    const cFilter2 = cid ? `WHERE company_id = ${cid}` : ''
 
-    // 应收总额：未完成合同的合同金额 - 已收款
-    const receivable = db.prepare(`SELECT COALESCE(SUM(c.contract_amount - COALESCE(pr.paid, 0)), 0) as total
+    // 应收总额：未完成合同的（合同金额 - 已收款），超收的合同不计负数
+    const receivable = db.prepare(`SELECT COALESCE(SUM(MAX(0, c.contract_amount - COALESCE(pr.paid, 0))), 0) as total
       FROM contracts c
       LEFT JOIN (SELECT contract_id, SUM(amount) as paid FROM payment_records WHERE status = 'received' GROUP BY contract_id) pr ON c.id = pr.contract_id
       ${cFilter} ${cFilter ? 'AND' : 'WHERE'} c.is_completed = 0`).get() as { total: number }
 
-    // 逾期数量和金额（未扣已收款，保持合同原值）
-    const overdue = db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(c.contract_amount - COALESCE(pr.paid, 0)), 0) as amount
+    // 逾期数量和金额（扣除已收款）
+    const overdue = db.prepare(`SELECT COUNT(*) as count, COALESCE(SUM(MAX(0, c.contract_amount - COALESCE(pr.paid, 0))), 0) as amount
       FROM contracts c
       LEFT JOIN (SELECT contract_id, SUM(amount) as paid FROM payment_records WHERE status = 'received' GROUP BY contract_id) pr ON c.id = pr.contract_id
       ${cFilter} ${cFilter ? 'AND' : 'WHERE'} c.is_overdue = 1`).get() as { count: number; amount: number }
@@ -1327,13 +1512,13 @@ export function getDashboardStats(companyId?: number): any {
     const invoiced = db.prepare(`SELECT COALESCE(SUM(sir.invoice_amount), 0) as total
       FROM sales_invoice_records sir
       LEFT JOIN contracts c ON sir.contract_id = c.id
-      ${cFilter ? 'WHERE c.company_id = ' + companyId + ' AND' : 'WHERE'} sir.invoice_date >= ? AND sir.invoice_date <= ?`).get(monthStart, monthEnd) as { total: number }
+      ${cFilter ? 'WHERE c.company_id = ' + cid + ' AND' : 'WHERE'} sir.invoice_date >= ? AND sir.invoice_date <= ?`).get(monthStart, monthEnd) as { total: number }
 
     // 本月收款金额（仅已确认收款）
     const received = db.prepare(`SELECT COALESCE(SUM(pr.amount), 0) as total
       FROM payment_records pr
       LEFT JOIN contracts c ON pr.contract_id = c.id
-      ${cFilter ? 'WHERE c.company_id = ' + companyId + ' AND' : 'WHERE'} pr.status = 'received' AND pr.payment_date >= ? AND pr.payment_date <= ?`).get(monthStart, monthEnd) as { total: number }
+      ${cFilter ? 'WHERE c.company_id = ' + cid + ' AND' : 'WHERE'} pr.status = 'received' AND pr.payment_date >= ? AND pr.payment_date <= ?`).get(monthStart, monthEnd) as { total: number }
 
     const activeCount = db.prepare(`SELECT COUNT(*) as c FROM contracts ${cFilter2} ${cFilter2 ? 'AND' : 'WHERE'} is_completed = 0`).get() as { c: number }
 
@@ -1352,7 +1537,7 @@ export function getDashboardStats(companyId?: number): any {
       LEFT JOIN customers cu ON c.customer_id = cu.id
       LEFT JOIN products p ON c.product_id = p.id
       LEFT JOIN (SELECT contract_id, SUM(amount) as paid_amount FROM payment_records WHERE status = 'received' GROUP BY contract_id) pr ON c.id = pr.contract_id
-      ${cFilter ? 'WHERE c.company_id = ' + companyId + ' AND' : 'WHERE'} c.is_overdue = 1
+      ${cFilter ? 'WHERE c.company_id = ' + cid + ' AND' : 'WHERE'} c.is_overdue = 1
       ORDER BY c.contract_date DESC LIMIT 10`
     const overdueContracts = db.prepare(overdueSql).all() as Contract[]
 
@@ -1531,6 +1716,55 @@ export function getStockMovements(companyId: number, filter?: { product_id?: num
 }
 
 // ==================== 采购单 ====================
+// 给采购单附加明细
+function attachPurchaseItems(list: Purchase[]): Purchase[] {
+  if (list.length === 0) return list
+  const ids = list.map(p => p.id)
+  const placeholders = ids.map(() => '?').join(',')
+  const items = db.prepare(`SELECT pi.*, p.name as product_name
+    FROM purchase_items pi LEFT JOIN products p ON pi.product_id = p.id
+    WHERE pi.purchase_id IN (${placeholders}) ORDER BY pi.sort_order, pi.id`).all(...ids) as any[]
+  const map = new Map<number, any[]>()
+  items.forEach(it => {
+    if (!map.has(it.purchase_id)) map.set(it.purchase_id, [])
+    map.get(it.purchase_id)!.push(it)
+  })
+  list.forEach(p => { p.items = map.get(p.id) || [] })
+  return list
+}
+
+// 保存采购明细并把汇总值写回采购单头，保证入库/报表仍按采购单读取
+function savePurchaseItems(purchaseId: number, items: any[]): void {
+  db.prepare('DELETE FROM purchase_items WHERE purchase_id = ?').run(purchaseId)
+  if (!items || items.length === 0) return
+  const stmt = db.prepare(`INSERT INTO purchase_items
+    (purchase_id, product_id, supply_unit, barrels, net_weight_per_barrel, quantity, unit_price, unit_price_per_barrel, product_amount, note, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  items.forEach((it, i) => {
+    stmt.run(purchaseId, it.product_id || null, it.supply_unit || 'kg',
+      Number(it.barrels) || 0, Number(it.net_weight_per_barrel) || 0, Number(it.quantity) || 0,
+      Number(it.unit_price) || 0, Number(it.unit_price_per_barrel) || 0, Number(it.product_amount) || 0,
+      it.note || '', i)
+  })
+  const agg = db.prepare(`SELECT COALESCE(SUM(barrels),0) as barrels,
+      COALESCE(SUM(quantity),0) as quantity, COALESCE(SUM(product_amount),0) as product_amount
+    FROM purchase_items WHERE purchase_id = ?`).get(purchaseId) as any
+  const first = db.prepare('SELECT product_id, supply_unit FROM purchase_items WHERE purchase_id = ? ORDER BY sort_order, id LIMIT 1').get(purchaseId) as any
+  const head = db.prepare('SELECT import_tariff, import_consumption_tax, import_vat FROM purchases WHERE id = ?').get(purchaseId) as any
+  if (!first || !head) return
+  const productAmount = Number(agg.product_amount) || 0
+  const quantity = Number(agg.quantity) || 0
+  const barrels = Number(agg.barrels) || 0
+  const tax = (Number(head.import_tariff) || 0) + (Number(head.import_consumption_tax) || 0) + (Number(head.import_vat) || 0)
+  db.prepare(`UPDATE purchases SET product_id = ?, supply_unit = ?, barrels = ?, quantity = ?,
+      net_weight_per_barrel = ?, unit_price = ?, unit_price_per_barrel = ?, product_amount = ?, amount = ? WHERE id = ?`).run(
+    first.product_id, first.supply_unit || 'kg', barrels, quantity,
+    barrels > 0 ? quantity / barrels : 0,
+    quantity > 0 ? productAmount / quantity : 0,
+    barrels > 0 ? productAmount / barrels : 0,
+    productAmount, productAmount + tax, purchaseId)
+}
+
 export function getPurchases(companyId: number, filter?: { status?: string; keyword?: string }): Purchase[] {
   let sql = `SELECT pu.*, s.name as supplier_name, p.name as product_name
     FROM purchases pu
@@ -1576,15 +1810,17 @@ export function getPurchases(companyId: number, filter?: { status?: string; keyw
       }
     })
   }
-  return list
+  return attachPurchaseItems(list)
 }
 
 export function getPurchaseById(id: number): Purchase | undefined {
-  return db.prepare(`SELECT pu.*, s.name as supplier_name, p.name as product_name
+  const p = db.prepare(`SELECT pu.*, s.name as supplier_name, p.name as product_name
     FROM purchases pu
     LEFT JOIN suppliers s ON pu.supplier_id = s.id
     LEFT JOIN products p ON pu.product_id = p.id
     WHERE pu.id = ?`).get(id) as Purchase | undefined
+  if (p) attachPurchaseItems([p])
+  return p
 }
 
 export function addPurchase(data: any): Purchase {
@@ -1599,8 +1835,13 @@ export function addPurchase(data: any): Purchase {
   const placeholders = cols.map(c => `@${c}`).join(', ')
   const params: any = {}
   cols.forEach(c => { params[c] = (data as any)[c] ?? null })
-  const info = db.prepare(`INSERT INTO purchases (${cols.join(', ')}) VALUES (${placeholders})`).run(params)
-  return getPurchaseById(info.lastInsertRowid as number)!
+  const newId = db.transaction(() => {
+    const info = db.prepare(`INSERT INTO purchases (${cols.join(', ')}) VALUES (${placeholders})`).run(params)
+    const id = info.lastInsertRowid as number
+    if (Array.isArray(data.items) && data.items.length > 0) savePurchaseItems(id, data.items)
+    return id
+  })()
+  return getPurchaseById(newId)!
 }
 
 export function updatePurchase(id: number, data: Partial<Purchase>): void {
@@ -1619,18 +1860,19 @@ export function updatePurchase(id: number, data: Partial<Purchase>): void {
     'invoice_received', 'invoice_no', 'invoice_amount', 'invoice_date'
   ])
   const fields = allCols.filter(f => (data as any)[f] !== undefined && !protectedFields.has(f))
-  if (fields.length === 0) {
+  const hasItems = Array.isArray((data as any).items)
+  db.transaction(() => {
+    if (fields.length > 0) {
+      const sets = fields.map(f => `${f} = @${f}`).join(', ')
+      const params: any = { id }
+      fields.forEach(f => { params[f] = (data as any)[f] })
+      db.prepare(`UPDATE purchases SET ${sets} WHERE id = @id`).run(params)
+    }
+    if (hasItems) savePurchaseItems(id, (data as any).items)
+    // 保存后重新同步入库状态与收票汇总
     syncPurchaseInvoice(id)
     syncPurchaseReceipt(id)
-    return
-  }
-  const sets = fields.map(f => `${f} = @${f}`).join(', ')
-  const params: any = { id }
-  fields.forEach(f => { params[f] = (data as any)[f] })
-  db.prepare(`UPDATE purchases SET ${sets} WHERE id = @id`).run(params)
-  // 保存后重新同步入库状态与收票汇总
-  syncPurchaseInvoice(id)
-  syncPurchaseReceipt(id)
+  })()
 }
 
 // 采购入库：更新采购单状态 + 写入库存 + 记录流水
@@ -1661,6 +1903,8 @@ export function deletePurchase(id: number): void {
     db.prepare('DELETE FROM purchase_invoices WHERE purchase_id = ?').run(id)
     db.prepare('DELETE FROM purchase_payments WHERE purchase_id = ?').run(id)
     db.prepare('DELETE FROM purchase_returns WHERE purchase_id = ?').run(id)
+    db.prepare('DELETE FROM purchase_receipt_records WHERE purchase_id = ?').run(id)
+    db.prepare('DELETE FROM purchase_items WHERE purchase_id = ?').run(id)
     db.prepare('DELETE FROM purchases WHERE id = ?').run(id)
   })
   tx()

@@ -80,11 +80,11 @@ export default function PurchaseInvoices() {
     return true
   })
 
-  // 统计
+  // 统计（与表格同口径，按当前筛选）
   const stats = {
-    count: data.length,
-    totalAmount: data.reduce((s, r) => s + (r.invoice_amount || 0), 0),
-    thisMonthAmount: data.filter(r => r.invoice_date && dayjs(r.invoice_date).format('YYYY-MM') === dayjs().format('YYYY-MM'))
+    count: filtered.length,
+    totalAmount: filtered.reduce((s, r) => s + (r.invoice_amount || 0), 0),
+    thisMonthAmount: filtered.filter(r => r.invoice_date && dayjs(r.invoice_date).format('YYYY-MM') === dayjs().format('YYYY-MM'))
       .reduce((s, r) => s + (r.invoice_amount || 0), 0),
     uninvoicedCount: purchases.filter(p => !data.some(r => r.purchase_id === p.id)).length
   }
@@ -170,11 +170,11 @@ export default function PurchaseInvoices() {
     { title: '每桶净重', key: 'net_weight_per_barrel', dataIndex: 'net_weight_per_barrel', width: 110, align: 'right' as const, render: (v: number) => v || '-' },
     { title: '数量(公斤)', key: 'quantity', dataIndex: 'quantity', width: 110, align: 'right' as const, render: (v: number) => v?.toLocaleString(undefined, { minimumFractionDigits: 2 }) },
     { title: '开票日期', key: 'invoice_date', dataIndex: 'invoice_date', width: 100, render: (v: string) => v || '-' },
-    { title: '发票号', key: 'invoice_number', dataIndex: 'invoice_number', width: 180, render: (v: string) => v ? <span style={{ color: '#1677ff' }}>{v}</span> : '-' },
+    { title: '发票号', key: 'invoice_number', dataIndex: 'invoice_number', width: 180, render: (v: string) => v ? <span style={{ color: '#3A6EA5' }}>{v}</span> : '-' },
     { title: '开票桶数', key: 'invoice_barrels', dataIndex: 'invoice_barrels', width: 100, align: 'right' as const, render: (v: number) => v || '-' },
     { title: '每桶净重(公斤/桶)', key: 'invoice_net_weight_per_barrel', dataIndex: 'invoice_net_weight_per_barrel', width: 140, align: 'right' as const, render: (v: number) => v || '-' },
     { title: '开票数量(公斤)', key: 'invoice_quantity', dataIndex: 'invoice_quantity', width: 120, align: 'right' as const, render: (v: number) => v?.toLocaleString(undefined, { minimumFractionDigits: 2 }) },
-    { title: '开票金额（元）', key: 'invoice_amount', dataIndex: 'invoice_amount', width: 120, align: 'right' as const, render: (v: number) => v ? <span style={{ color: '#1677ff' }}>{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : '-' },
+    { title: '开票金额（元）', key: 'invoice_amount', dataIndex: 'invoice_amount', width: 120, align: 'right' as const, render: (v: number) => v ? <span style={{ color: '#3A6EA5' }}>{v.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : '-' },
     { title: '应付款到期日', key: 'payment_due_date', dataIndex: 'payment_due_date', width: 110, render: (v: string) => v || '-' },
     { title: '经办人', key: 'receiver', dataIndex: 'receiver', width: 90, render: (v: string) => v || '-' },
     { title: '备注', key: 'note', dataIndex: 'note', ellipsis: true, render: (v: string) => v || '-' },
@@ -223,9 +223,9 @@ export default function PurchaseInvoices() {
       <Card size="small" style={{ marginBottom: 12 }}>
         <Row gutter={16}>
           <Col span={6}><Statistic title="收票笔数" value={stats.count} prefix={<FileTextOutlined />} /></Col>
-          <Col span={6}><Statistic title="开票总额" value={stats.totalAmount} precision={2} prefix="¥" valueStyle={{ color: '#1677ff' }} /></Col>
-          <Col span={6}><Statistic title="本月开票金额" value={stats.thisMonthAmount} precision={2} prefix="¥" valueStyle={{ color: '#52c41a' }} /></Col>
-          <Col span={6}><Statistic title="未收票合同数" value={stats.uninvoicedCount} valueStyle={{ color: '#fa8c16' }} /></Col>
+          <Col span={6}><Statistic title="开票总额" value={stats.totalAmount} precision={2} prefix="¥" valueStyle={{ color: '#3A6EA5' }} /></Col>
+          <Col span={6}><Statistic title="本月开票金额" value={stats.thisMonthAmount} precision={2} prefix="¥" valueStyle={{ color: '#2E8B57' }} /></Col>
+          <Col span={6}><Statistic title="未收票合同数" value={stats.uninvoicedCount} valueStyle={{ color: '#C77C1E' }} /></Col>
         </Row>
       </Card>
 
@@ -279,7 +279,7 @@ export default function PurchaseInvoices() {
                 <Table.Summary.Row>
                   {visibleColumns.map((_: any, i: number) => (
                     <Table.Summary.Cell key={i} index={i}>
-                      {i === 0 ? '合计' : (i === amountColIndex ? <span style={{ color: '#1677ff' }}>¥{total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : null)}
+                      {i === 0 ? '合计' : (i === amountColIndex ? <span style={{ color: '#3A6EA5' }}>¥{total.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span> : null)}
                     </Table.Summary.Cell>
                   ))}
                 </Table.Summary.Row>

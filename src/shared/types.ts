@@ -74,6 +74,25 @@ export interface Contract {
   contact_person: string
   phone: string
   create_time: string
+  items?: ContractItem[]   // 产品明细行（一个合同可含多个规格）
+}
+
+export interface ContractItem {
+  id?: number
+  contract_id?: number
+  product_id: number
+  product_name?: string
+  spec?: string              // 规格型号
+  maker?: string             // 生产厂家
+  supply_unit: string        // 'kg' 公斤 | 'barrel' 桶
+  barrels: number
+  net_weight_per_barrel: number
+  quantity: number
+  unit_price_per_kg: number
+  unit_price_per_barrel: number
+  product_amount: number
+  note?: string
+  sort_order?: number
 }
 
 export interface PaymentRecord {
@@ -246,6 +265,23 @@ export interface Purchase {
   payment_method: string      // 付款方式（电汇/承兑）
   note: string
   create_time: string
+  items?: PurchaseItem[]      // 采购明细行（一张采购单可含多个产品）
+}
+
+export interface PurchaseItem {
+  id?: number
+  purchase_id?: number
+  product_id: number
+  product_name?: string
+  supply_unit: string
+  barrels: number
+  net_weight_per_barrel: number
+  quantity: number
+  unit_price: number
+  unit_price_per_barrel?: number
+  product_amount: number
+  note?: string
+  sort_order?: number
 }
 
 // ==================== 采购收票登记 ====================

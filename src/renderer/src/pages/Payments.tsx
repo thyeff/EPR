@@ -202,13 +202,13 @@ export default function Payments() {
           <Card size="small"><Statistic title="收款总额" value={summary.total} precision={2} prefix="¥" /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="已收款" value={summary.received} precision={2} prefix="¥" valueStyle={{ color: '#52c41a' }} /></Card>
+          <Card size="small"><Statistic title="已收款" value={summary.received} precision={2} prefix="¥" valueStyle={{ color: '#2E8B57' }} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="电汇" value={summary.wire} precision={2} prefix="¥" valueStyle={{ color: '#1677ff' }} /></Card>
+          <Card size="small"><Statistic title="电汇" value={summary.wire} precision={2} prefix="¥" valueStyle={{ color: '#3A6EA5' }} /></Card>
         </Col>
         <Col span={6}>
-          <Card size="small"><Statistic title="承兑" value={summary.acceptance} precision={2} prefix="¥" valueStyle={{ color: '#722ed1' }} /></Card>
+          <Card size="small"><Statistic title="承兑" value={summary.acceptance} precision={2} prefix="¥" valueStyle={{ color: '#6B5B95' }} /></Card>
         </Col>
       </Row>
 
@@ -286,7 +286,7 @@ export default function Payments() {
                     </Col>
                     <Col span={8}>
                       <span style={{ color: '#666' }}>未收款：</span>
-                      <span style={{ color: balance > 0 ? '#ff4d4f' : '#52c41a', fontWeight: 600 }}>
+                      <span style={{ color: balance > 0 ? '#C9483B' : '#2E8B57', fontWeight: 600 }}>
                         ¥{balance.toFixed(2)}
                       </span>
                     </Col>
