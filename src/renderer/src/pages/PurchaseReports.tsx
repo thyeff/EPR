@@ -378,14 +378,43 @@ export default function PurchaseReports() {
       return { ...p, received_amount: receivedAmount, uninvoiced_amount: uninvoicedAmount, received_barrels: receivedBarrels, received_qty: receivedQty }
     })
   }, [baseFiltered, receiptTotalByContract, allInvoices])
-  // ========== Tab 5: 本月已收票 ==========
+  // ========== Tab 5: 本月已收票（逐张收票记录，按日期区间筛选）==========
   const thisMonthInvoicedData = useMemo(() => {
-    const now = dayjs()
-    return baseFiltered.filter(p => {
-      const inv = allInvoices.filter((i: any) => i.purchase_id === p.id)
-      return inv.some((i: any) => i.invoice_date && dayjs(i.invoice_date).isSame(now, 'month'))
+    return allInvoices.filter((inv: any) => {
+      if (!inv.invoice_date) return false
+      const pu = purchaseMap[inv.purchase_id]
+      if (!pu) return false
+      if (supplierId && pu.supplier_id !== supplierId) return false
+      if (keyword) {
+        const k = keyword.toLowerCase()
+        if (!((pu.purchase_no || '').toLowerCase().includes(k) ||
+          (pu.supplier_name || '').toLowerCase().includes(k) ||
+          (pu.product_name || '').toLowerCase().includes(k) ||
+          (inv.invoice_number || '').toLowerCase().includes(k))) return false
+      }
+      if (effectiveRange) {
+        const d = inv.invoice_date || ''
+        if (d < effectiveRange[0].format('YYYY-MM-DD') || d > effectiveRange[1].format('YYYY-MM-DD')) return false
+      }
+      return true
+    }).map((inv: any) => {
+      const pu = purchaseMap[inv.purchase_id]
+      return {
+        ...inv,
+        id: inv.id,
+        rowKey: `inv-${inv.id}`,
+        purchase_id: inv.purchase_id,
+        purchase_no: pu?.purchase_no || '',
+        purchase_date: pu?.purchase_date || '',
+        supplier_name: pu?.supplier_name || '',
+        product_name: pu?.product_name || '',
+        barrels: inv.invoice_barrels || 0,
+        net_weight_per_barrel: pu?.net_weight_per_barrel || 0,
+        quantity: inv.invoice_quantity || 0,
+        note: inv.note || ''
+      }
     })
-  }, [baseFiltered, allInvoices])
+  }, [allInvoices, purchaseMap, keyword, effectiveRange, supplierId])
 
   const baseCols = withSorters([
     { title: '序号', width: 50, render: (_: any, __: any, i: number) => i + 1 },
@@ -668,7 +697,7 @@ export default function PurchaseReports() {
     } else {
       const showInvoice = activeTab === 'thisMonthInvoiced'
       headers = showInvoice
-        ? ['签订日期', '供应商', '品名', '桶数', '净重/桶', '数量(kg)', '收票日期', '收票金额', '备注']
+        ? ['签订日期', '供应商', '品名', '桶数', '净重/桶', '数量(kg)', '收票日期', '发票号', '收票金额', '批次号', '备注']
         : ['签订日期', '供应商', '品名', '桶数', '净重/桶', '数量(kg)', '金额', '备注']
       rows = data.map((r: any) => {
         const base = [
@@ -676,9 +705,7 @@ export default function PurchaseReports() {
           r.barrels ?? '', r.net_weight_per_barrel ?? '', (r.quantity || 0).toFixed(2)
         ]
         if (showInvoice) {
-          const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
-          const lastInv = inv.length ? inv[inv.length - 1] : null
-          return [...base, lastInv?.invoice_date || '', lastInv ? (lastInv.invoice_amount || 0).toFixed(2) : '', r.note || '']
+          return [...base, r.invoice_date || '', r.invoice_number || '', (r.invoice_amount || 0).toFixed(2), r.batch_no || '', r.note || '']
         }
         return [...base, (r.amount || 0).toFixed(2), r.note || '']
       })
@@ -749,7 +776,7 @@ export default function PurchaseReports() {
     } else {
       const showInvoice = activeTab === 'thisMonthInvoiced'
       csvHeaders = showInvoice
-        ? ['签订日期', '供应商', '品名', '桶数', '净重/桶', '数量(kg)', '收票日期', '收票金额', '备注']
+        ? ['签订日期', '供应商', '品名', '桶数', '净重/桶', '数量(kg)', '收票日期', '发票号', '收票金额', '批次号', '备注']
         : ['签订日期', '供应商', '品名', '桶数', '净重/桶', '数量(kg)', '金额', '备注']
       csvRows = data.map((r: any) => {
         const base = [
@@ -757,9 +784,7 @@ export default function PurchaseReports() {
           r.barrels ?? '', r.net_weight_per_barrel ?? '', (r.quantity || 0).toFixed(2)
         ]
         if (showInvoice) {
-          const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
-          const lastInv = inv.length ? inv[inv.length - 1] : null
-          return [...base, lastInv?.invoice_date || '', lastInv ? (lastInv.invoice_amount || 0).toFixed(2) : '', r.note || '']
+          return [...base, r.invoice_date || '', r.invoice_number || '', (r.invoice_amount || 0).toFixed(2), r.batch_no || '', r.note || '']
         }
         return [...base, (r.amount || 0).toFixed(2), r.note || '']
       })
@@ -1003,29 +1028,18 @@ export default function PurchaseReports() {
       children: (
         <>
           <StatCards stats={[
-            { title: '本月收票数', value: thisMonthInvoicedData.length, color: '#2E8B57' },
-            { title: '收票总金额', value: thisMonthInvoicedData.reduce((s, c) => {
-              const amt = allInvoices.filter((i: any) => i.purchase_id === c.id).reduce((s2: number, i: any) => s2 + (i.invoice_amount || 0), 0)
-              return s + amt
-            }, 0), prefix: '¥', color: '#2E8B57' },
-            { title: '合同总金额', value: thisMonthInvoicedData.reduce((s, c) => s + (c.amount || 0), 0), prefix: '¥', color: '#3A6EA5' },
-            { title: '已付款数', value: thisMonthInvoicedData.filter(c => paidContractIds.has(c.id)).length, color: '#6B5B95' }
+            { title: '收票份数', value: thisMonthInvoicedData.length, color: '#2E8B57' },
+            { title: '收票总金额', value: thisMonthInvoicedData.reduce((s, c) => s + (c.invoice_amount || 0), 0), prefix: '¥', color: '#2E8B57' },
+            { title: '收票桶数', value: thisMonthInvoicedData.reduce((s, c) => s + (c.barrels || 0), 0), color: '#3A6EA5' },
+            { title: '收票数量(kg)', value: thisMonthInvoicedData.reduce((s, c) => s + (c.quantity || 0), 0), color: '#C77C1E' }
           ]} />
           <Table columns={withSorters([...baseCols,
-            { title: '收票日期', width: 100, sortValue: (r: Purchase) => { const inv = allInvoices.filter((i: any) => i.purchase_id === r.id); return inv.length ? inv[inv.length - 1].invoice_date || '' : '' }, render: (_: any, r: Purchase) => {
-              const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
-              return inv.length ? inv[inv.length - 1].invoice_date || '-' : '-'
-            } },
-            { title: '发票号', width: 160, sortValue: (r: Purchase) => { const inv = allInvoices.filter((i: any) => i.purchase_id === r.id); return inv.length ? inv[inv.length - 1].invoice_number || '' : '' }, render: (_: any, r: Purchase) => {
-              const inv = allInvoices.filter((i: any) => i.purchase_id === r.id)
-              return inv.length ? inv[inv.length - 1].invoice_number || '-' : '-'
-            } },
-            { title: '收票金额（元）', width: 110, align: 'right' as const, sortValue: (r: Purchase) => allInvoices.filter((i: any) => i.purchase_id === r.id).reduce((s: number, i: any) => s + (i.invoice_amount || 0), 0), render: (_: any, r: Purchase) => {
-              const amt = allInvoices.filter((i: any) => i.purchase_id === r.id).reduce((s: number, i: any) => s + (i.invoice_amount || 0), 0)
-              return fmt(amt)
-            } },
+            { title: '收票日期', dataIndex: 'invoice_date', width: 100, render: fmt0 },
+            { title: '发票号', dataIndex: 'invoice_number', width: 160, render: fmt0 },
+            { title: '收票金额（元）', dataIndex: 'invoice_amount', width: 120, align: 'right' as const, render: (v: number) => fmt(v) },
+            { title: '批次号', dataIndex: 'batch_no', width: 100, render: (v: string) => v ? <Tag color="purple">{v}</Tag> : '-' },
             { title: '备注', dataIndex: 'note', width: 200, ellipsis: true, render: fmt0 }
-          ])} dataSource={thisMonthInvoicedData} rowKey="id" size="small" loading={loading}
+          ])} dataSource={thisMonthInvoicedData} rowKey="rowKey" size="small" loading={loading}
             scroll={{ x: 'max-content' }}
             pagination={{ pageSize: 15, showTotal: (t) => `共 ${t} 条` }}
             summary={() => (
@@ -1035,13 +1049,14 @@ export default function PurchaseReports() {
                   <Table.Summary.Cell index={1} />
                   <Table.Summary.Cell index={2} />
                   <Table.Summary.Cell index={3} />
-                  <Table.Summary.Cell index={4} align="right"><strong>{thisMonthInvoicedData.reduce((s, c) => s + (c.barrels || 0), 0)}</strong></Table.Summary.Cell>
+                  <Table.Summary.Cell index={4} align="right"><strong>{fmt(thisMonthInvoicedData.reduce((s, c) => s + (c.barrels || 0), 0))}</strong></Table.Summary.Cell>
                   <Table.Summary.Cell index={5} />
                   <Table.Summary.Cell index={6} align="right"><strong>{fmt(thisMonthInvoicedData.reduce((s, c) => s + (c.quantity || 0), 0))}</strong></Table.Summary.Cell>
                   <Table.Summary.Cell index={7} />
                   <Table.Summary.Cell index={8} />
-                  <Table.Summary.Cell index={9} align="right"><strong>{fmt(thisMonthInvoicedData.reduce((s, c) => s + allInvoices.filter((i: any) => i.purchase_id === c.id).reduce((s2: number, i: any) => s2 + (i.invoice_amount || 0), 0), 0))}</strong></Table.Summary.Cell>
+                  <Table.Summary.Cell index={9} align="right"><strong>{fmt(thisMonthInvoicedData.reduce((s, c) => s + (c.invoice_amount || 0), 0))}</strong></Table.Summary.Cell>
                   <Table.Summary.Cell index={10} />
+                  <Table.Summary.Cell index={11} />
                 </Table.Summary.Row>
               </Table.Summary>
             )} />
